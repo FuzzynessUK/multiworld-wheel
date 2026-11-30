@@ -466,8 +466,8 @@ function landedIndex() {
   for (let i = 0; i < angles.length; i++) if (a >= angles[i][0] && a < angles[i][0] + angles[i][1]) return i;
   return angles.length - 1;
 }
-// Spins until Stop (button or Space), then slows down over a random 1.6-3.4 s. At about three
-// turns a second the coast covers somewhere between 2.5 and 5.5 turns, so where you press has
+// Spins until Stop (button or Space), then slows down over a random 1.6-3.4 s. At about three and
+// a half turns a second the coast covers somewhere between 2.5 and 6.5 turns, so where you press has
 // no say in where it lands. Resolves with the landed slice.
 let stopRequest = null;
 function spinManual() {
@@ -475,7 +475,7 @@ function spinManual() {
     const TAU = Math.PI * 2, btn = $("stopbtn");
     highlight = -1;
     if (!wheelShown) showWheel(true);
-    const v0 = TAU * (2.7 + Math.random() * 0.7);   // radians a second
+    const v0 = TAU * (3.2 + Math.random() * 0.7);   // radians a second (3.2-3.9 turns)
     let phase = "free", last = 0, stopAt = 0, stopFrom = 0, D = 0;
     btn.hidden = false; btn.disabled = false; btn.textContent = "Stop";
     try { btn.focus({ preventScroll: true }); } catch {}
