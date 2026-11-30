@@ -18,7 +18,7 @@ print $fh "// Address of the vote server (the Cloudflare Worker). build.pl write
 print $fh "window.MW_SERVER = \"$server\";\n";
 close $fh;
 
-my @files = qw(overlay.html overlay.css overlay.js config.js config.html);
+my @files = qw(overlay.html component.html overlay.css overlay.js config.js config.html);
 -f "$dir/$_" or die "Missing frontend/$_\n" for @files;
 my $out = "$FindBin::Bin/multiworld-vote-frontend.zip";
 unlink $out;

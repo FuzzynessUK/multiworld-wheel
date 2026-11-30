@@ -12,6 +12,9 @@ const $ = (id) => document.getElementById(id);
 
 let auth = null, state = null, myVotes = [], counts = {}, panelOpen = false, busy = false;
 let catFilter = "all";
+// component.html: the box viewers open from the extension's icon; always showing the panel
+const embedded = document.body.classList.contains("embedded");
+if (embedded) panelOpen = true;
 
 function msg(text, kind = "") { const el = $("msg"); el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
 const loggedIn = () => String(auth?.userId || "").startsWith("U");
@@ -79,7 +82,12 @@ function render() {
   $("pilltext").textContent = myVotes.length
     ? (maxVotes() === 1 ? `You voted: ${myVotes[0]}` : `Your votes: ${myVotes.length} of ${maxVotes()}`)
     : "Vote for the next game";
-  $("panel").hidden = !haveList || !panelOpen;
+  $("panel").hidden = embedded ? false : (!haveList || !panelOpen);
+  if (embedded && !haveList) {
+    $("sub").textContent = "No vote is running right now. Check back when the streamer starts one.";
+    $("timer").textContent = ""; $("search").hidden = true; $("cats").hidden = true; $("games").textContent = "";
+    return;
+  }
   if (!haveList || !panelOpen) return;
 
   $("sub").textContent = subtitle();
