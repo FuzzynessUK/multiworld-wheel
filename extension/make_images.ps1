@@ -69,7 +69,7 @@ function Save($pair, [string]$name) { $pair[1].Dispose(); $pair[0].Save((Join-Pa
 
 # 1. Logo 100x100: the wheel on a dark rounded tile
 $c = New-Canvas 100 100; $g = $c[1]
-Fill-Round $g (New-Object System.Drawing.SolidBrush $bg) 0 0 100 100 18
+$g.Clear($bg)
 Draw-Wheel $g 46 50 38 8
 Save $c "logo-100x100.png"
 
