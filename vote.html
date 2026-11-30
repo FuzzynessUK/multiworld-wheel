@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Multiworld Vote</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Rubik:wght@400;500;600&display=swap">
+<style>
+/* Viewer vote page: the streamer's game list as a grid of choices, a sticky bar to vote.
+   The vote is a chat message ("!votegame <game>") sent as the viewer's own Twitch account, so
+   the streamer's wheel counts one vote per account. */
+:root {
+  --bg: #eef0f6; --panel: #ffffff; --ink: #161a2e; --muted: #5b6180; --line: #d6d9e6; --field: #f6f7fb;
+  --twitch: #9146ff; --twitch-ink: #ffffff; --pick: #d91e26; --good: #1d8a4a; --warn: #b4441a;
+  --short: #0e9f8e; --long: #5a4fe0; --fun: #e08a00; --meme: #d63384;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Rubik", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1120; --panel: #181b2e; --ink: #eceefb; --muted: #9ca2c4; --line: #2b2f4a; --field: #12152a;
+    --twitch: #a970ff; --pick: #ff4148; --good: #4fd08a; --warn: #ff8a5c;
+    --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 var(--font-body);
+  padding: 20px max(16px, env(safe-area-inset-right, 0px)) 140px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 820px; margin: 0 auto; display: grid; gap: 16px; }
+h1 { font: 800 clamp(26px, 6vw, 36px)/1.05 var(--font-display); margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
+h1 span { color: var(--twitch); }
+.sub { color: var(--muted); margin: 4px 0 0; }
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.account button { font: 500 13px var(--font-body); background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+input[type=search] { width: 100%; font: 15px var(--font-body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
+.game { width: 100%; text-align: left; display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; cursor: pointer;
+  background: var(--panel); color: var(--ink); border: 2px solid var(--line); font: 600 15px var(--font-body); }
+.game small { font: 500 12px var(--font-body); color: var(--c, var(--muted)); text-transform: uppercase; letter-spacing: 0.08em; }
+.game:hover { border-color: var(--muted); }
+.game[aria-pressed=true] { border-color: var(--pick); box-shadow: 0 0 0 2px var(--pick) inset; }
+.game.mine::after { content: "Your vote"; font: 600 11px var(--font-body); color: var(--good); }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--twitch); outline-offset: 2px; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line);
+  padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.bar .in { max-width: 820px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
+.choice { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.choice span { color: var(--muted); font-weight: 400; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { font: 600 15px var(--font-body); border: 0; border-radius: 999px; padding: 11px 22px; cursor: pointer; background: var(--twitch); color: var(--twitch-ink); }
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.msg { font-size: 13px; color: var(--muted); width: 100%; min-height: 1.2em; }
+.msg.ok { color: var(--good); } .msg.err { color: var(--warn); }
+.empty { color: var(--muted); padding: 20px 0; }
+code { font-family: ui-monospace, Consolas, monospace; background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Vote for the next <span>multiworld</span> game</h1>
+    <p class="sub" id="sub">Pick one game. You can change your vote while voting is open.</p>
+  </header>
+  <div class="account" id="account" hidden><span id="who"></span><button type="button" id="logout">Log out</button></div>
+  <input type="search" id="search" placeholder="Search games" aria-label="Search games" hidden>
+  <ul class="grid" id="grid"></ul>
+  <p class="empty" id="empty" hidden>This link has no game list. Ask the streamer for the vote link from <code>!vote</code>.</p>
+</div>
+
+<div class="bar">
+  <div class="in">
+    <div class="choice" id="choice"><span>Tap a game to choose it</span></div>
+    <div class="actions">
+      <button class="btn" id="vote" disabled>Vote with Twitch</button>
+      <button class="btn ghost" id="copy" disabled>Copy chat command</button>
+    </div>
+    <div class="msg" id="msg" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+// Twitch application Client ID from dev.twitch.tv/console (Public client, OAuth redirect URL =
+// this page's address). Empty: no login, viewers copy the chat command instead.
+const CLIENT_ID = "";
+const REDIRECT = location.origin + location.pathname;
+const CATS = { s: ["Short", "--short"], l: ["Long", "--long"], f: ["Fun", "--fun"], m: ["Meme", "--meme"] };
+const $ = (id) => document.getElementById(id);
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const ss = {
+  get(k) { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v ? JSON.parse(v) : null; } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+let channel = "", games = [], picked = null, listHash = "";
+
+function msg(text, kind = "") { const el = $("msg"); el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+
+// The list rides in the link: "z" + base64url(deflate-raw(lines)) or "p" + base64url(lines);
+// each line is a category letter (s/l/f/m) followed by the game's name.
+async function decodeList(s) {
+  const kind = s[0];
+  const bin = Uint8Array.from(atob(s.slice(1).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  let bytes = bin;
+  if (kind === "z") bytes = new Uint8Array(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+  return new TextDecoder().decode(bytes).split("\n").filter(Boolean).map(l => ({ cat: l[0], name: l.slice(1) }));
+}
+
+function command(name) { return `!votegame ${name}`; }
+function myVoteKey() { return "mwv-vote-" + channel; }
+
+function render() {
+  const q = $("search").value.trim().toLowerCase();
+  const mine = ls.get(myVoteKey(), null);
+  const ul = $("grid"); ul.textContent = "";
+  for (const g of games) {
+    if (q && !g.name.toLowerCase().includes(q)) continue;
+    const li = document.createElement("li");
+    const b = document.createElement("button"); b.type = "button"; b.className = "game" + (mine === g.name ? " mine" : "");
+    const cat = CATS[g.cat];
+    if (cat) b.style.setProperty("--c", `var(${cat[1]})`);
+    b.innerHTML = `<small></small><span></span>`;
+    b.querySelector("small").textContent = cat ? cat[0] : "";
+    b.querySelector("span").textContent = g.name;
+    b.setAttribute("aria-pressed", String(picked === g.name));
+    b.onclick = () => { picked = g.name; render(); updateBar(); };
+    li.appendChild(b); ul.appendChild(li);
+  }
+}
+function updateBar() {
+  const c = $("choice"); c.textContent = "";
+  if (picked) { c.append("Your pick: "); const b = document.createElement("strong"); b.textContent = picked; c.appendChild(b); }
+  else { const s = document.createElement("span"); s.textContent = "Tap a game to choose it"; c.appendChild(s); }
+  $("vote").disabled = !picked; $("copy").disabled = !picked;
+}
+function showAccount() {
+  const acct = ls.get("mwv-account", null);
+  $("account").hidden = !acct;
+  if (acct) $("who").textContent = `Voting as ${acct.login}`;
+}
+
+// ---------- Twitch ----------
+function login() {
+  ss.set("mwv-return", { hash: listHash, picked });
+  const state = Math.random().toString(36).slice(2);
+  ss.set("mwv-state", state);
+  const u = new URL("https://id.twitch.tv/oauth2/authorize");
+  u.search = new URLSearchParams({ response_type: "token", client_id: CLIENT_ID, redirect_uri: REDIRECT, scope: "user:write:chat", state }).toString();
+  location.assign(u.toString());
+}
+async function helix(path, token, init = {}) {
+  const r = await fetch("https://api.twitch.tv/helix/" + path, {
+    ...init, headers: { "Authorization": "Bearer " + token, "Client-Id": CLIENT_ID, "Content-Type": "application/json", ...(init.headers || {}) },
+  });
+  if (r.status === 401) throw { relogin: true };
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw { message: body.message || `Twitch said ${r.status}` };
+  return body;
+}
+async function sendVote() {
+  if (!picked) return;
+  const token = ls.get("mwv-token", null);
+  if (!token) { login(); return; }
+  $("vote").disabled = true; msg("Sending your vote…");
+  try {
+    const v = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: "OAuth " + token } });
+    if (!v.ok) throw { relogin: true };
+    const me = await v.json();
+    ls.set("mwv-account", { login: me.login, id: me.user_id }); showAccount();
+    const users = await helix("users?login=" + encodeURIComponent(channel), token);
+    const broadcaster = users.data?.[0]?.id;
+    if (!broadcaster) throw { message: `Couldn't find the channel ${channel}.` };
+    const res = await helix("chat/messages", token, { method: "POST", body: JSON.stringify({ broadcaster_id: broadcaster, sender_id: me.user_id, message: command(picked) }) });
+    const sent = res.data?.[0];
+    if (sent && !sent.is_sent) throw { message: "Twitch didn't post it: " + (sent.drop_reason?.message || "the chat blocked the message") + "." };
+    ls.set(myVoteKey(), picked); render();
+    msg(`Voted for ${picked}. Vote again to change it.`, "ok");
+  } catch (e) {
+    if (e?.relogin) { ls.del("mwv-token"); ls.del("mwv-account"); showAccount(); msg("Your Twitch login has expired. Logging in again…"); setTimeout(login, 800); return; }
+    msg(e?.message || "Your vote couldn't be sent. Try again, or copy the chat command.", "err");
+  } finally { $("vote").disabled = !picked; }
+}
+
+$("vote").onclick = sendVote;
+$("copy").onclick = async () => {
+  const text = command(picked);
+  try { await navigator.clipboard.writeText(text); msg(`Copied. Paste it in ${channel}'s chat.`, "ok"); }
+  catch { msg(`Type this in chat: ${text}`); }
+};
+$("logout").onclick = () => { ls.del("mwv-token"); ls.del("mwv-account"); showAccount(); msg("Logged out."); };
+$("search").oninput = render;
+
+// ---------- boot ----------
+(async () => {
+  let params = new URLSearchParams(location.hash.slice(1));
+  // Back from the Twitch login: keep the token, then put the list back in the address
+  if (params.has("access_token") || params.has("error")) {
+    const state = ss.get("mwv-state");
+    const back = ss.get("mwv-return") || {};
+    const ok = params.has("access_token") && params.get("state") === state;
+    if (ok) ls.set("mwv-token", params.get("access_token"));
+    history.replaceState(null, "", location.pathname + (back.hash ? "#" + back.hash : ""));
+    params = new URLSearchParams(back.hash || "");
+    picked = back.picked || null;
+    if (!ok) msg("Twitch login was cancelled.", "err");
+    else if (picked) setTimeout(sendVote, 0);
+  }
+  channel = (params.get("c") || "").toLowerCase();
+  listHash = location.hash.slice(1);
+  if (!CLIENT_ID) { $("vote").hidden = true; $("copy").classList.remove("ghost"); }
+  try { if (params.get("g")) games = await decodeList(params.get("g")); } catch { games = []; }
+  if (!games.length || !channel) { $("empty").hidden = false; $("grid").hidden = true; updateBar(); return; }
+  document.title = `Vote · ${channel}`;
+  $("sub").textContent = `Pick one game for ${channel}'s next Archipelago run. Voting again changes your vote.`;
+  $("search").hidden = games.length < 12;
+  showAccount(); render(); updateBar();
+})();
+</script>
+</body>
+</html>

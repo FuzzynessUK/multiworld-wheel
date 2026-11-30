@@ -287,7 +287,11 @@ details[open] { display: grid; gap: 8px; }
       <button class="btn twitch" id="connect">Connect chat</button>
       <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span>
     </div>
-    <div class="howto">Chat votes with <code>!votegame Game Name</code>. One vote per viewer; voting again changes their vote.</div>
+    <div class="howto">Chat votes with <code>!votegame Game Name</code>, or from the vote page. One vote per viewer; voting again changes their vote.</div>
+    <div class="chatrow">
+      <button class="btn ghost" id="viewerlink" type="button">Copy vote page link</button>
+      <span class="note" id="viewerlinknote">A page listing your switched-on games for chat to vote from. Use it as your <code>!vote</code> command.</span>
+    </div>
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
     </div>
@@ -888,7 +892,29 @@ $("votespin").onclick = () => {
   const list = tally(), n = Object.keys(vote.ballots).length;
   spinVotes(list, `Vote wheel · ${n} vote${n === 1 ? "" : "s"}, bigger slice for more votes`);
 };
-$("libonly").onchange = () => { vote.libOnly = $("libonly").checked; saveVotes(); };
+// Vote page link: the switched-on games ride in the link itself (category letter + name per
+// line, deflated and base64url'd), so the page needs no server.
+const VOTE_PAGE = "https://fuzzynessuk.github.io/multiworld-wheel/vote.html";
+async function encodeList(lines) {
+  const bytes = new TextEncoder().encode(lines.join("\n"));
+  let out = bytes, kind = "p";
+  if (window.CompressionStream) {
+    try { out = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); kind = "z"; } catch {}
+  }
+  let s = ""; for (const b of out) s += String.fromCharCode(b);
+  return kind + btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+$("viewerlink").onclick = async () => {
+  const note = $("viewerlinknote");
+  const list = sortedGames().filter(g => g.enabled && g.category);
+  if (!list.length) { note.textContent = "Switch some games on in the library first."; return; }
+  const ch = $("channel").value.trim().toLowerCase().replace(/^#|^https?:\/\/(www\.)?twitch\.tv\//, "").replace(/\/.*$/, "") || "fuzzyness";
+  const url = `${VOTE_PAGE}#c=${encodeURIComponent(ch)}&g=${await encodeList(list.map(g => g.category[0] + g.name))}`;
+  const tooLong = url.length > 480 ? " That's too long for a Twitch chat message; switch a few games off and copy again." : "";
+  try { await navigator.clipboard.writeText(url); note.textContent = `Copied: ${list.length} games, ${url.length} characters.${tooLong}`; }
+  catch { note.textContent = url; }
+};
+$("libonly").onchange =() => { vote.libOnly = $("libonly").checked; saveVotes(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
   const b = $("clearvotes");
