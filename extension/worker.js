@@ -21,7 +21,12 @@ const json = (data, status = 200) =>
 const fail = (error, status) => json({ error }, status);
 
 // ---------- JWT (HS256 with the extension secret) ----------
-const b64ToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+// base64 or base64url, padded or not (JWT parts come unpadded; Workers' atob insists on padding)
+function b64ToBytes(s) {
+  let t = s.trim().replace(/-/g, "+").replace(/_/g, "/");
+  while (t.length % 4) t += "=";
+  return Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+}
 function bytesToB64url(buf) {
   let s = "";
   for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
