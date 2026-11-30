@@ -35,8 +35,15 @@ async function refresh() {
     applyState(b.state);
     myVotes = b.myVotes || []; counts = b.tally || {};
     render();
-  } catch { /* stays as it is until the next update */ }
+    lastError = "";
+  } catch (e) {
+    lastError = e.message === "Not signed by Twitch"
+      ? "The vote server rejected Twitch's sign-in. The streamer's EXT_SECRET setting doesn't match the extension."
+      : e.message;
+    render();
+  }
 }
+let lastError = "";
 
 function applyState(next) {
   const wasOpen = isOpen();
@@ -84,7 +91,7 @@ function render() {
     : "Vote for the next game";
   $("panel").hidden = embedded ? false : (!haveList || !panelOpen);
   if (embedded && !haveList) {
-    $("sub").textContent = "No vote is running right now. Check back when the streamer starts one.";
+    $("sub").textContent = lastError || (auth ? "No vote is running right now. Check back when the streamer starts one." : "Loading…");
     $("timer").textContent = ""; $("search").hidden = true; $("cats").hidden = true; $("games").textContent = "";
     return;
   }
@@ -165,5 +172,6 @@ Twitch.ext.listen("broadcast", (_target, _type, message) => {
     setTimeout(refresh, Math.random() * 2500);
   } catch { /* ignore anything else */ }
 });
+render();  // the component shows its box straight away, before Twitch has signed us in
 // a slow safety refresh, in case a broadcast is missed
 setInterval(() => { if (auth && (isOpen() || panelOpen)) refresh(); }, 30000);
