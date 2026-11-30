@@ -20,6 +20,7 @@
   --short: #0e9f8e; --long: #5a4fe0; --fun: #e08a00; --meme: #d63384; --off: #9aa0b8;
   --twitch: #9146ff; --warn: #b4441a; --good: #1d8a4a;
   --seg1: #d3d6df; --seg2: #bfc3ce; --seg3: #c9ccd6; --segtext: #1c2033; --pointer: #ffc81a;
+  --w1: #a9bad6; --w2: #b3cbab; --w3: #dbbcab; --w4: #c3b5d9;
   --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --font-body: "Rubik", "Segoe UI", system-ui, sans-serif;
   --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
@@ -31,6 +32,7 @@
     --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae; --off: #5d627e;
     --twitch: #b38bff; --warn: #ff8a5c; --good: #4fd08a;
     --seg1: #3b3f55; --seg2: #2f3246; --seg3: #35394e; --segtext: #e6e8f5; --pointer: #ffd23f;
+    --w1: #45577a; --w2: #4a6446; --w3: #765546; --w4: #594b77;
     color-scheme: dark;
   }
 }
@@ -40,6 +42,7 @@
   --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae; --off: #5d627e;
   --twitch: #b38bff; --warn: #ff8a5c; --good: #4fd08a;
   --seg1: #3b3f55; --seg2: #2f3246; --seg3: #35394e; --segtext: #e6e8f5; --pointer: #ffd23f;
+  --w1: #45577a; --w2: #4a6446; --w3: #765546; --w4: #594b77;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -428,10 +431,11 @@ function drawWheel() {
   segs.forEach((s, i) => {
     const [start, span] = angles[i], a0 = rotation + start;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + span); ctx.closePath();
-    // plain greys, alternating; an odd count gets a third grey on the last slice so it never
-    // matches its neighbour; the landed slice turns the arrow's yellow
-    const odd = segs.length % 2 === 1 && segs.length > 1 && i === segs.length - 1;
-    ctx.fillStyle = i === highlight ? cssVar("--pointer") : cssVar(odd ? "--seg3" : (i % 2 ? "--seg2" : "--seg1"));
+    // four soft colours in turn; when the count would put the first colour on the last slice too
+    // (next to slice 0), the last one takes the third colour; the landed slice turns yellow
+    let c = i % 4;
+    if (segs.length > 1 && i === segs.length - 1 && c === 0) c = 2;
+    ctx.fillStyle = i === highlight ? cssVar("--pointer") : cssVar("--w" + (c + 1));
     ctx.fill();
     if (segs.length > 1) { ctx.strokeStyle = panel; ctx.lineWidth = 3; ctx.stroke(); }
     if (span * R < 16) return;  // too thin to label
