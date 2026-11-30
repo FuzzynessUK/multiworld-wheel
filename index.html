@@ -192,6 +192,7 @@ details[open] { display: grid; gap: 8px; }
 .extgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 @media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
 .extgrid.yt { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.extgrid.one { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 560px) { .extgrid.yt { grid-template-columns: minmax(0, 1fr); } }
 .extgrid label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
 .extgrid input { min-width: 0; }
@@ -296,12 +297,15 @@ details[open] { display: grid; gap: 8px; }
 
   <!-- RIGHT: vote mode -->
   <section class="panel vote-only" aria-label="Chat votes">
-    <div class="chatrow">
-      <input type="text" id="channel" placeholder="Twitch channel" aria-label="Twitch channel" autocomplete="off">
-      <button class="btn twitch" id="connect">Connect chat</button>
-      <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span>
-    </div>
-    <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
+    <details class="extbox" id="twbox">
+      <summary>Twitch chat <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span></summary>
+      <div class="extgrid one">
+        <label>Twitch channel <input type="text" id="channel" placeholder="Your channel name" autocomplete="off"></label>
+      </div>
+      <div class="chatrow">
+        <button class="btn twitch" id="connect" type="button">Connect chat</button>
+      </div>
+    </details>
     <details class="extbox" id="ytbox">
       <summary>YouTube chat <span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span></summary>
       <div class="extgrid yt">
@@ -328,6 +332,7 @@ details[open] { display: grid; gap: 8px; }
         <button class="btn ghost" id="extsave" type="button">Save and test</button>
       </div>
     </details>
+    <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
     </div>
