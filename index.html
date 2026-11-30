@@ -920,7 +920,7 @@ function renderVotes() {
   $("votestart").hidden = vote.open; $("votestop").hidden = !vote.open;
   $("votestart").disabled = spinning;
   $("libonly").checked = vote.libOnly;
-  if (vote.winner) {
+  if (vote.winner && !vote.winner.top) {  // a banner only for wheel results; a top vote is the list's first row
     $("winner").hidden = false;
     $("winnerhow").textContent = vote.winner.how;
     $("winnername").textContent = vote.winner.name;
@@ -964,7 +964,7 @@ async function endVoting(why) {
   if (!list.length) { vote.winner = null; $("feed").textContent = "Voting closed with no votes."; renderVotes(); return; }
   const top = list.filter(t => t.count === list[0].count);
   if (top.length === 1) {
-    vote.winner = { name: top[0].name, how: `Most votes · ${top[0].count} of ${countedBallots().length}` };
+    vote.winner = { name: top[0].name, how: "", top: true };
     saveVotes(); renderVotes();
     $("now").innerHTML = `<b></b> wins the vote`; $("now").style.setProperty("--c", "var(--accent)");
     $("now").querySelector("b").textContent = top[0].name;
