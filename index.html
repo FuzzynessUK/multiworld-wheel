@@ -503,6 +503,15 @@ function spinManual() {
     requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });
   });
 }
+// Between slots the same button reads "Next: <category>" and waits for a click (or Space)
+function waitNext(label) {
+  return new Promise(resolve => {
+    const btn = $("stopbtn");
+    btn.hidden = false; btn.disabled = false; btn.textContent = label;
+    try { btn.focus({ preventScroll: true }); } catch {}
+    stopRequest = () => { stopRequest = null; btn.hidden = true; resolve(); };
+  });
+}
 $("stopbtn").onclick = () => stopRequest?.();
 document.addEventListener("keydown", (e) => {
   if (e.code !== "Space" || !stopRequest || e.repeat) return;
@@ -588,7 +597,7 @@ async function spinAll() {
   renderAll();
   for (let s = 0; s < picks.length; s++) {
     await spinSlot(s);
-    if (s < picks.length - 1) await wait(reduceMotion ? 200 : 900);
+    if (s < picks.length - 1) await waitNext(`Next: ${catName(picks[s + 1].cat)}`);
   }
   spinning = false;
   $("now").textContent = `Your ${picks.filter(p => p.id).length}-game multiworld is ready.`;
