@@ -436,7 +436,7 @@ function drawWheel() {
     if (segs.length > 1) { ctx.strokeStyle = panel; ctx.lineWidth = 3; ctx.stroke(); }
     if (span * R < 16) return;  // too thin to label
     ctx.save(); ctx.rotate(a0 + span / 2);
-    const size = Math.max(14, Math.min(30, (span * R) / 2.6));
+    const size = Math.max(13, Math.min(26, (span * R) / 2.9));
     ctx.font = `600 ${size}px Rubik, "Segoe UI", sans-serif`;
     ctx.fillStyle = i === highlight ? "#1c2033" : cssVar("--segtext"); ctx.textAlign = "right"; ctx.textBaseline = "middle";
     let label = s.name; const maxW = R - 90;
