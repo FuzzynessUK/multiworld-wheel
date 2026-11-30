@@ -192,6 +192,11 @@ details[open] { display: grid; gap: 8px; }
 .extbox summary .sright { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .btn.small { padding: 4px 14px; font-size: 12px; }
 .btn.small.ghost { padding: 3px 13px; }
+.autotick { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--muted); font: 500 12px var(--font-body); cursor: pointer; }
+.autotick .box { width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 4px; display: inline-grid; place-items: center; }
+.autotick[aria-pressed=true] { color: var(--ink); }
+.autotick[aria-pressed=true] .box { background: var(--accent); border-color: var(--accent); }
+.autotick[aria-pressed=true] .box::after { content: "\2713"; color: var(--accent-ink); font-size: 10px; font-weight: 700; line-height: 1; }
 .extbox[open] { gap: 8px; }
 .extgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 @media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
@@ -302,13 +307,13 @@ details[open] { display: grid; gap: 8px; }
   <!-- RIGHT: vote mode -->
   <section class="panel vote-only" aria-label="Chat votes">
     <details class="extbox" id="twbox">
-      <summary><span class="stitle">Twitch chat</span><span class="sright"><span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span><button class="btn small twitch" id="connect" type="button">Connect</button></span></summary>
+      <summary><span class="stitle">Twitch chat</span><span class="sright"><span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span><button class="btn small twitch" id="connect" type="button">Connect</button><button class="autotick" type="button" data-auto="tw" aria-pressed="false" title="Connect when this page opens"><span class="box"></span>Auto</button></span></summary>
       <div class="extgrid one">
         <label>Twitch channel <input type="text" id="channel" placeholder="Your channel name" autocomplete="off"></label>
       </div>
     </details>
     <details class="extbox" id="extbox">
-      <summary><span class="stitle">Twitch extension</span><span class="sright"><span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span><button class="btn small ghost" id="extsave" type="button">Connect</button></span></summary>
+      <summary><span class="stitle">Twitch extension</span><span class="sright"><span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span><button class="btn small ghost" id="extsave" type="button">Connect</button><button class="autotick" type="button" data-auto="ext" aria-pressed="false" title="Connect when this page opens"><span class="box"></span>Auto</button></span></summary>
       <div class="extgrid">
         <label>Vote server <input type="text" id="extserver" placeholder="https://….workers.dev" autocomplete="off"></label>
         <label>Channel ID <input type="text" id="extchannel" inputmode="numeric" placeholder="Shown in the extension's panel" autocomplete="off"></label>
@@ -322,7 +327,7 @@ details[open] { display: grid; gap: 8px; }
       </div>
     </details>
     <details class="extbox" id="ytbox">
-      <summary><span class="stitle">YouTube chat</span><span class="sright"><span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span><button class="btn small ghost" id="ytconnect" type="button">Connect</button></span></summary>
+      <summary><span class="stitle">YouTube chat</span><span class="sright"><span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span><button class="btn small ghost" id="ytconnect" type="button">Connect</button><button class="autotick" type="button" data-auto="yt" aria-pressed="false" title="Connect when this page opens"><span class="box"></span>Auto</button></span></summary>
       <div class="extgrid yt">
         <label>Channel or stream link <input type="text" id="ytsource" placeholder="@yourchannel or a youtube.com/live/… link" autocomplete="off"></label>
         <label>Google API key <input type="password" id="ytkey" autocomplete="off"></label>
@@ -1304,6 +1309,28 @@ setStatus("Loading your library…");
     renderAll();
   }, () => { clearTimeout(slow); setStatus("Your saved library is unavailable right now.", true); });
 })();
+
+// ---------- Auto: connect when the page opens ----------
+// One tick per section, remembered in this browser. The extension only checks the connection
+// (nothing is sent), so a library that hasn't loaded yet never reaches viewers as an empty list.
+let auto = Object.assign({ tw: false, ext: false, yt: false }, lsGet("mw-auto", {}));
+document.querySelectorAll(".autotick").forEach(b => {
+  const k = b.dataset.auto;
+  b.setAttribute("aria-pressed", String(!!auto[k]));
+  b.addEventListener("click", () => {
+    auto[k] = !auto[k]; lsSet("mw-auto", auto);
+    b.setAttribute("aria-pressed", String(auto[k]));
+  });
+});
+async function extCheck() {
+  try {
+    const b = await extCall("/admin/ballots");
+    extConn(`Connected · ${b.open ? "voting open" : "voting closed"}`, "on");
+  } catch (e) { extConn(e.message, "err"); }
+}
+if (auto.tw && $("channel").value.trim()) connectTwitch();
+if (auto.ext && extReady()) extCheck();
+if (auto.yt && yt.key && yt.source) $("ytconnect").click();
 </script>
 
 </body>
