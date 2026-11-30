@@ -19,6 +19,7 @@
   --accent: #3b3fd8; --accent-ink: #ffffff;
   --short: #0e9f8e; --long: #5a4fe0; --fun: #e08a00; --meme: #d63384; --off: #9aa0b8;
   --twitch: #9146ff; --warn: #b4441a; --good: #1d8a4a;
+  --seg1: #d3d6df; --seg2: #bfc3ce; --seg3: #c9ccd6; --segtext: #1c2033; --pointer: #ffc81a;
   --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --font-body: "Rubik", "Segoe UI", system-ui, sans-serif;
   --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
@@ -29,6 +30,7 @@
     --accent: #8a8dff; --accent-ink: #0f1120;
     --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae; --off: #5d627e;
     --twitch: #b38bff; --warn: #ff8a5c; --good: #4fd08a;
+    --seg1: #3b3f55; --seg2: #2f3246; --seg3: #35394e; --segtext: #e6e8f5; --pointer: #ffd23f;
     color-scheme: dark;
   }
 }
@@ -37,6 +39,7 @@
   --accent: #8a8dff; --accent-ink: #0f1120;
   --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae; --off: #5d627e;
   --twitch: #b38bff; --warn: #ff8a5c; --good: #4fd08a;
+  --seg1: #3b3f55; --seg2: #2f3246; --seg3: #35394e; --segtext: #e6e8f5; --pointer: #ffd23f;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -86,9 +89,11 @@ body[data-mode=pick] .vote-only, body[data-mode=vote] .pick-only { display: none
 .waiting p { margin: 0; max-width: 34ch; font-size: 16px; color: var(--muted); text-wrap: balance; }
 .waiting strong { color: var(--ink); }
 canvas { width: 100%; height: 100%; display: block; }
-.pointer { position: absolute; left: 50%; top: -4px; transform: translateX(-50%); width: 0; height: 0;
-  border-left: 13px solid transparent; border-right: 13px solid transparent; border-top: 24px solid var(--ink);
-  filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
+.pointer { position: absolute; left: 50%; top: -6px; transform: translateX(-50%); width: 0; height: 0;
+  border-left: 16px solid transparent; border-right: 16px solid transparent; border-top: 30px solid var(--pointer);
+  filter: drop-shadow(0 0 1px rgba(0,0,0,.7)) drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+.btn.stop { background: var(--pointer); color: #1c2033; font-size: 18px; padding: 12px 40px; }
+.btn.stop:disabled { opacity: 0.6; }
 .now { min-height: 1.5em; font-weight: 600; text-align: center; font-size: 16px; }
 .now b { color: var(--c, var(--ink)); }
 .btn { font: 600 14px var(--font-body); border: 0; border-radius: 999px; padding: 9px 20px; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
@@ -217,6 +222,7 @@ details[open] { display: grid; gap: 8px; }
         <canvas id="wheel" width="840" height="840" aria-label="Game wheel"></canvas>
         <div class="pointer" aria-hidden="true"></div>
       </div>
+      <button class="btn stop" id="stopbtn" type="button" hidden>Stop</button>
       <div class="now" id="now" aria-live="polite"></div>
     </div>
   </section>
@@ -395,7 +401,7 @@ function fitWheel() {
   const stage = $("stage"), box = $("wheelbox");
   const narrow = matchMedia("(max-width: 860px)").matches;
   const w = stage.clientWidth;
-  const h = narrow ? 420 : stage.clientHeight - $("now").offsetHeight - 10;
+  const h = narrow ? 420 : stage.clientHeight - $("now").offsetHeight - 70;  // room for the Stop button
   const size = Math.max(200, Math.min(w, h, 640));
   box.style.width = size + "px"; box.style.height = size + "px";
 }
@@ -423,15 +429,17 @@ function drawWheel() {
   segs.forEach((s, i) => {
     const [start, span] = angles[i], a0 = rotation + start;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + span); ctx.closePath();
-    ctx.fillStyle = s.color;
-    ctx.globalAlpha = preview ? 0.35 : (i === highlight ? 1 : (i % 2 ? 0.78 : 0.95));
-    ctx.fill(); ctx.globalAlpha = 1;
+    // plain greys, alternating; an odd count gets a third grey on the last slice so it never
+    // matches its neighbour; the landed slice turns the arrow's yellow
+    const odd = segs.length % 2 === 1 && segs.length > 1 && i === segs.length - 1;
+    ctx.fillStyle = i === highlight ? cssVar("--pointer") : cssVar(odd ? "--seg3" : (i % 2 ? "--seg2" : "--seg1"));
+    ctx.fill();
     if (segs.length > 1) { ctx.strokeStyle = panel; ctx.lineWidth = 3; ctx.stroke(); }
     if (span * R < 16) return;  // too thin to label
     ctx.save(); ctx.rotate(a0 + span / 2);
     const size = Math.max(16, Math.min(38, (span * R) / 2.2));
     ctx.font = `600 ${size}px Rubik, "Segoe UI", sans-serif`;
-    ctx.fillStyle = preview ? ink : "#ffffff"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.fillStyle = i === highlight ? "#1c2033" : cssVar("--segtext"); ctx.textAlign = "right"; ctx.textBaseline = "middle";
     let label = s.name; const maxW = R - 90;
     if (ctx.measureText(label).width > maxW) {
       while (label.length > 1 && ctx.measureText(label + "…").width > maxW) label = label.slice(0, -1);
@@ -450,26 +458,57 @@ function pickWeighted(segs) {
   for (let i = 0; i < segs.length; i++) { r -= segs[i].weight; if (r < 0) return i; }
   return segs.length - 1;
 }
-function spinTo(index) {
+// The slice under the arrow (top of the wheel)
+function landedIndex() {
+  const TAU = Math.PI * 2;
+  const a = (((Math.PI * 1.5 - rotation) % TAU) + TAU) % TAU;
+  const angles = segAngles(wheelSegs);
+  for (let i = 0; i < angles.length; i++) if (a >= angles[i][0] && a < angles[i][0] + angles[i][1]) return i;
+  return angles.length - 1;
+}
+// Spins until Stop (button or Space), then slows down over a random 1.6-3.4 s. At about three
+// turns a second the coast covers somewhere between 2.5 and 5.5 turns, so where you press has
+// no say in where it lands. Resolves with the landed slice.
+let stopRequest = null;
+function spinManual() {
   return new Promise(resolve => {
-    const [start, span] = segAngles(wheelSegs)[index];
-    const jitter = (Math.random() - 0.5) * span * 0.7;
-    const desired = Math.PI * 1.5 - (start + span / 2) + jitter;
-    const turns = reduceMotion ? 1 : 5 + Math.floor(Math.random() * 2);
-    const TAU = Math.PI * 2;
-    const delta = (((desired - rotation) % TAU) + TAU) % TAU + turns * TAU;
+    const TAU = Math.PI * 2, btn = $("stopbtn");
     highlight = -1;
     if (!wheelShown) showWheel(true);
-    const from = rotation, dur = reduceMotion ? 700 : 3600 + Math.random() * 800, t0 = performance.now();
-    (function frame(now) {
-      const t = Math.min(1, (now - t0) / dur);
-      rotation = from + delta * (1 - Math.pow(1 - t, 4));
+    const v0 = TAU * (2.7 + Math.random() * 0.7);   // radians a second
+    let phase = "free", last = 0, stopAt = 0, stopFrom = 0, D = 0;
+    btn.hidden = false; btn.disabled = false; btn.textContent = "Stop";
+    try { btn.focus({ preventScroll: true }); } catch {}
+    stopRequest = () => {
+      if (phase !== "free") return;
+      phase = "stopping"; stopAt = performance.now(); stopFrom = rotation;
+      D = 1.6 + Math.random() * 1.8;
+      btn.disabled = true; btn.textContent = "Stopping…";
+    };
+    function frame(now) {
+      if (phase === "free") {
+        rotation = (rotation + v0 * (now - last) / 1000) % TAU; last = now;
+      } else {
+        const t = Math.min(D, (now - stopAt) / 1000);
+        rotation = stopFrom + v0 * t - (v0 * t * t) / (2 * D);
+        if (t >= D) {
+          rotation %= TAU; stopRequest = null; btn.hidden = true;
+          highlight = landedIndex(); drawWheel(); resolve(highlight);
+          return;
+        }
+      }
       drawWheel();
-      if (t < 1) requestAnimationFrame(frame);
-      else { rotation %= TAU; highlight = index; drawWheel(); resolve(); }
-    })(t0);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });
   });
 }
+$("stopbtn").onclick = () => stopRequest?.();
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || !stopRequest || e.repeat) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  e.preventDefault(); stopRequest();
+});
 // The wheel stays hidden until a spin starts; afterwards it keeps showing the last spin's
 // wheel until the mode changes.
 let wheelShown = false;
@@ -535,8 +574,7 @@ async function spinSlot(slot) {
   wheelSegs = pool.map(g => ({ name: g.name, color: cssVar("--" + cat), weight: 1 }));
   rotation = Math.random() * Math.PI * 2;
   now.innerHTML = `Spinning for a <b></b> game…`; now.querySelector("b").textContent = catName(cat);
-  const index = Math.floor(Math.random() * pool.length);
-  await spinTo(index);
+  const index = await spinManual();
   picks[slot] = { cat, id: pool[index].id, name: pool[index].name };
   now.innerHTML = `<b></b>`; now.querySelector("b").textContent = pool[index].name;
   renderPicks();
@@ -775,9 +813,8 @@ async function spinVotes(entries, how) {
   spinning = true; renderVotes();
   wheelSegs = entries.map((t, i) => ({ name: t.name, color: cssVar(VOTE_COLORS[i % VOTE_COLORS.length]), weight: t.count }));
   rotation = Math.random() * Math.PI * 2;
-  $("now").textContent = "Spinning…";
-  const index = pickWeighted(wheelSegs);
-  await spinTo(index);
+  $("now").textContent = "Press Stop (or Space)";
+  const index = await spinManual();
   spinning = false;
   vote.winner = { name: entries[index].name, how };
   saveVotes();
