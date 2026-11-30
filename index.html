@@ -142,7 +142,15 @@ details[open] { display: grid; gap: 8px; }
 .filters button { font: 500 12px var(--font-body); border: 1px solid var(--line); background: var(--field); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
 .filters button[aria-pressed=true] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 .games { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; align-content: start; }
-.game { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: 8px; }
+.game { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: 8px; }
+.game.off .gname { color: var(--muted); }
+.game.off .seg { opacity: 0.6; }
+.switch { margin-left: 8px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 3px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--field); color: var(--muted);
+  font: 600 11px var(--font-body); cursor: pointer; min-width: 58px; }
+.switch .knob { width: 18px; height: 18px; border-radius: 50%; background: var(--off); }
+.switch[aria-checked=true] { background: var(--good); border-color: var(--good); color: #fff; flex-direction: row-reverse; padding: 0 3px 0 8px; }
+.switch[aria-checked=true] .knob { background: #fff; }
 .game:hover { background: var(--field); }
 .game .gname { overflow-wrap: anywhere; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
@@ -253,13 +261,12 @@ details[open] { display: grid; gap: 8px; }
         <select id="newcat" aria-label="Category for new games">
           <option value="short">Short</option><option value="long">Long</option>
           <option value="fun">Fun</option><option value="meme">Meme</option>
-          <option value="off">Not this time</option>
         </select>
         <button class="btn" type="submit">Add</button>
       </form>
       <details>
         <summary>Paste a list of games</summary>
-        <div class="pastehelp">One game per line. A line that is just <code>Short</code>, <code>Long</code>, <code>Fun</code> or <code>Meme</code> sets the category for the games under it; <code>Game | Fun</code> or two spreadsheet columns work too. Otherwise the category picked above is used. Games already listed move to the category the list gives.</div>
+        <div class="pastehelp">One game per line. A line that is just <code>Short</code>, <code>Long</code>, <code>Fun</code> or <code>Meme</code> sets the category for the games under it; <code>Game | Fun</code> or two spreadsheet columns work too. Otherwise the category picked above is used. Add <code>[off]</code> after a name to switch it off. Games already listed move to the category the list gives.</div>
         <textarea id="bulk" placeholder="Short&#10;Tomba!&#10;&#10;Long&#10;Ocarina of Time&#10;&#10;Hollow Knight | Fun"></textarea>
         <div class="addrow">
           <button class="btn" type="button" id="bulkadd">Add list</button>
@@ -336,8 +343,15 @@ function slug(name) {
   return s || "game-" + Math.random().toString(36).slice(2, 8);
 }
 function setStatus(text, err = false) { const el = $("status"); el.textContent = text; el.classList.toggle("err", err); }
-function sortedGames() { return [...games.entries()].map(([id, g]) => ({ id, ...g })).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })); }
-function poolFor(cat) { return sortedGames().filter(g => g.category === cat); }
+// Each game: { name, category: short|long|fun|meme|null, enabled }. Saves from before the
+// On/Off switch used category "off"; those read as switched off with no category.
+function normGame(id, g) {
+  return g.category === "off" ? { id, ...g, category: null, enabled: false } : { id, enabled: true, ...g };
+}
+function sortedGames() { return [...games.entries()].map(([id, g]) => normGame(id, g)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })); }
+// Games the wheel can pick from: in that category and switched on
+function poolFor(cat) { return sortedGames().filter(g => g.category === cat && g.enabled); }
+function matchesFilter(g, f) { return f === "all" || (f === "off" ? !g.enabled : g.category === f); }
 function writeError(e) {
   if (e?.code === "invalid_argument") return "You can view this list but not change it.";
   if (e?.code === "quota_exceeded") return "The library is full. Remove some games to add more.";
@@ -360,16 +374,25 @@ function catFromWord(w) {
   if (s === "not this time" || s === "off" || s === "skip") return "off";
   return CATS.find(c => c.id === s || c.name.toLowerCase() === s)?.id || null;
 }
+// Entries: { name, category, explicit (the list named a category), off (switch it off) }.
+// "Game [off]" switches a game off; a "Not this time" heading does too, for the lines under it.
 function parseList(text, fallback) {
-  const out = []; let current = null;
+  const out = []; let current = null, currentOff = false;
   for (let line of text.split(/\r?\n/)) {
     line = line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
     if (!line) continue;
     const heading = catFromWord(line);
-    if (heading) { current = heading; continue; }
+    if (heading) {
+      if (heading === "off") { current = null; currentOff = true; } else { current = heading; currentOff = false; }
+      continue;
+    }
+    let off = currentOff;
+    const offm = line.match(/^(.*?)\s*\[off\]$/i);
+    if (offm) { line = offm[1]; off = true; }
     const m = line.match(/^(.*?)\s*(?:\t|\s\|\s?|\|)\s*([^|\t]+)$/);
-    if (m && catFromWord(m[2])) { out.push({ name: m[1], category: catFromWord(m[2]), explicit: true }); continue; }
-    out.push({ name: line, category: current || fallback, explicit: !!current });
+    const c = m ? catFromWord(m[2]) : null;
+    if (c) { out.push({ name: m[1], category: c === "off" ? null : c, explicit: c !== "off", off: off || c === "off" }); continue; }
+    out.push({ name: line, category: current || (currentOff ? null : fallback), explicit: !!current, off });
   }
   return out;
 }
@@ -381,19 +404,23 @@ async function addList(entries) {
     if (!name) continue;
     const have = byName.get(name.toLowerCase());
     if (have) {
-      if (e.explicit && have.category !== e.category) { await saveGame(have.id, { name: have.name, category: e.category }); have.category = e.category; moved++; }
-      else same++;
+      const category = e.explicit ? e.category : have.category;
+      const enabled = e.off ? false : have.enabled;
+      if (category !== have.category || enabled !== have.enabled) {
+        await saveGame(have.id, { name: have.name, category, enabled });
+        have.category = category; have.enabled = enabled; moved++;
+      } else same++;
       continue;
     }
     let id = slug(name);
     while (games.has(id)) id += "-" + Math.random().toString(36).slice(2, 4);
-    await saveGame(id, { name, category: e.category });
-    byName.set(name.toLowerCase(), { id, name, category: e.category });
+    await saveGame(id, { name, category: e.category, enabled: !e.off });
+    byName.set(name.toLowerCase(), { id, name, category: e.category, enabled: !e.off });
     added++;
   }
   const parts = [];
   if (added) parts.push(`added ${added}`);
-  if (moved) parts.push(`moved ${moved} to a new category`);
+  if (moved) parts.push(`updated ${moved}`);
   if (same) parts.push(`${same} already in the library`);
   setStatus(parts.length ? parts.join(", ").replace(/^./, c => c.toUpperCase()) + "." : "No games found in that list.");
 }
@@ -553,7 +580,7 @@ function renderCounts() {
       <div class="avail"></div>`;
     el.querySelector(".label span").textContent = c.name;
     el.querySelector("output").textContent = counts[c.id];
-    el.querySelector(".avail").textContent = `${avail} in library`;
+    el.querySelector(".avail").textContent = `${avail} switched on`;
     const [minus, plus] = el.querySelectorAll("button");
     minus.setAttribute("aria-label", `Fewer ${c.name} games`);
     plus.setAttribute("aria-label", `More ${c.name} games`);
@@ -652,8 +679,9 @@ $("copy").onclick = async () => {
 
 function renderFilters() {
   const box = $("filters"); box.textContent = "";
-  for (const o of [{ id: "all", name: "All" }, ...ALL_CATS]) {
-    const n = o.id === "all" ? games.size : poolFor(o.id).length;
+  const all = sortedGames();
+  for (const o of [{ id: "all", name: "All" }, ...CATS, { id: "off", name: "Off" }]) {
+    const n = all.filter(g => matchesFilter(g, o.id)).length;
     const b = document.createElement("button");
     b.type = "button"; b.textContent = `${o.name} ${n}`;
     b.setAttribute("aria-pressed", String(filter === o.id));
@@ -664,25 +692,35 @@ function renderFilters() {
 }
 function renderLibrary() {
   const ul = $("games"); ul.textContent = "";
-  const list = sortedGames().filter(g => filter === "all" || g.category === filter);
+  const list = sortedGames().filter(g => matchesFilter(g, filter));
   if (!list.length) {
     const li = document.createElement("li"); li.className = "empty-lib";
-    li.textContent = games.size ? "No games in this category yet." : "Your library is empty. Add games above or paste a list, then sort them with the S / L / F / M buttons.";
+    li.textContent = !games.size ? "Your library is empty. Add games above or paste a list, then sort them with the S / L / F / M buttons."
+      : filter === "off" ? "Every game is switched on." : "No games in this category yet.";
     ul.appendChild(li); return;
   }
   for (const g of list) {
-    const li = document.createElement("li"); li.className = "game";
+    const li = document.createElement("li"); li.className = "game" + (g.enabled ? "" : " off");
     const nm = document.createElement("span"); nm.className = "gname"; nm.textContent = g.name;
     const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", `Category for ${g.name}`);
-    for (const c of ALL_CATS) {
+    for (const c of CATS) {
       const b = document.createElement("button"); b.type = "button"; b.textContent = c.key;
       b.title = c.name; b.style.setProperty("--c", `var(--${c.id})`);
       b.setAttribute("aria-label", c.name);
       b.setAttribute("aria-pressed", String(g.category === c.id));
       b.disabled = spinning;
-      b.onclick = () => { if (g.category !== c.id) saveGame(g.id, { name: g.name, category: c.id }); };
+      b.onclick = () => { if (g.category !== c.id) saveGame(g.id, { name: g.name, category: c.id, enabled: g.enabled }); };
       seg.appendChild(b);
     }
+    // On / Off: off keeps the game and its category but leaves it off the wheel
+    const sw = document.createElement("button"); sw.type = "button"; sw.className = "switch";
+    sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(g.enabled));
+    sw.setAttribute("aria-label", `${g.name} in this run`);
+    sw.title = g.enabled ? "On the wheel this time" : "Not this time";
+    sw.innerHTML = `<span class="knob"></span><span class="swlabel"></span>`;
+    sw.querySelector(".swlabel").textContent = g.enabled ? "On" : "Off";
+    sw.disabled = spinning;
+    sw.onclick = () => saveGame(g.id, { name: g.name, category: g.category, enabled: !g.enabled });
     const del = document.createElement("button"); del.className = "del"; del.type = "button"; del.textContent = "Remove";
     del.setAttribute("aria-label", `Remove ${g.name}`);
     let timer;
@@ -691,7 +729,7 @@ function renderLibrary() {
       del.classList.add("armed"); del.textContent = "Sure?";
       timer = setTimeout(() => { del.classList.remove("armed"); del.textContent = "Remove"; }, 2500);
     };
-    li.append(nm, seg, del);
+    li.append(nm, seg, sw, del);
     ul.appendChild(li);
   }
 }
@@ -707,10 +745,14 @@ $("bulkadd").onclick = async () => {
   await addList(entries); $("bulk").value = "";
 };
 $("exportlib").onclick = async () => {
-  const text = ALL_CATS.map(c => {
-    const list = poolFor(c.id);
-    return list.length ? [c.name, ...list.map(g => g.name)].join("\n") : null;
-  }).filter(Boolean).join("\n\n");
+  const all = sortedGames();
+  const blocks = CATS.map(c => {
+    const list = all.filter(g => g.category === c.id);
+    return list.length ? [c.name, ...list.map(g => g.name + (g.enabled ? "" : " [off]"))].join("\n") : null;
+  });
+  const loose = all.filter(g => !g.category);
+  if (loose.length) blocks.push(["Not this time", ...loose.map(g => g.name)].join("\n"));
+  const text = blocks.filter(Boolean).join("\n\n");
   if (!text) { setStatus("The library is empty."); return; }
   try { await navigator.clipboard.writeText(text); setStatus("Library copied. Paste it back here any time to restore it."); }
   catch { $("bulk").value = text; $("bulk").select(); setStatus("Copy the selected text above."); }
