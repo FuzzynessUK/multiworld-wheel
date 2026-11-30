@@ -195,7 +195,10 @@ details[open] { display: grid; gap: 8px; }
 @media (max-width: 560px) { .extgrid.yt { grid-template-columns: minmax(0, 1fr); } }
 .extgrid label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
 .extgrid input { min-width: 0; }
-.vote .voters { grid-column: 1 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.vote .voters { grid-column: 1 / -1; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.vote .voter { display: inline-flex; align-items: center; gap: 3px; overflow-wrap: anywhere; }
+.vote .voter.anon { font-style: italic; }
+.vote .voter .src { width: 13px; height: 13px; flex: none; }
 .vote .voters:empty { display: none; }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
@@ -821,14 +824,42 @@ function castVote(userKey, userName, text) {
   // keep the first spelling chat used for a game that is not in the library
   const known = Object.values(vote.ballots).find(b => b.key === key);
   const name = match ? match.name : (known ? known.name : text);
-  vote.ballots[userKey] = { key, name, user: userName };
+  // the same name in Twitch and YouTube chat is one person: their latest chat vote replaces the other
+  const src = userKey.startsWith("yt:") ? "yt" : userKey.startsWith("tw:") ? "tw" : "you";
+  if (src !== "you") {
+    for (const [k, b] of Object.entries(vote.ballots)) {
+      if (k !== userKey && (k.startsWith("tw:") || k.startsWith("yt:")) && (b.user || "").toLowerCase() === userName.toLowerCase()) delete vote.ballots[k];
+    }
+  }
+  vote.ballots[userKey] = { key, name, user: userName, src };
   saveVotes();
   $("feed").textContent = `${userName} voted for ${name}`;
   renderVotes();
 }
+// Where a ballot came from: tw (Twitch chat or the extension), yt (YouTube chat), you (host)
+function ballotSrc(k, b) { return b.src || (k.startsWith("yt:") ? "yt" : k.startsWith("tw:") || k.startsWith("ext:") ? "tw" : "you"); }
+// The ballots that count: a name that voted for the same game from more than one place
+// (Twitch chat, the extension, YouTube chat) counts once. Anonymous ballots always count.
+function countedBallots() {
+  const out = [], seen = new Set();
+  for (const [k, b] of Object.entries(vote.ballots)) {
+    if (b.user && !b.anon && !k.startsWith("host:")) {
+      const id = b.user.toLowerCase() + "\n" + b.key;
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    out.push(b);
+  }
+  return out;
+}
+const SRC_ICON = {
+  tw: '<svg class="src" viewBox="0 0 16 16" aria-label="Twitch" role="img"><path fill="#9146ff" d="M3 1 1.5 4v9.5h3.5V15h2l1.5-1.5h3L15 10V1H3zm10.5 8.3-2 2h-3.2L6.6 13v-1.7H4V2.5h9.5v6.8z"/><path fill="#9146ff" d="M10.4 4.6h1.4v3.8h-1.4zm-3.4 0h1.4v3.8H7z"/></svg>',
+  yt: '<svg class="src" viewBox="0 0 16 16" aria-label="YouTube" role="img"><rect x=".5" y="3" width="15" height="10" rx="3" fill="#ff0033"/><path d="M6.5 5.7v4.6L10.6 8z" fill="#fff"/></svg>',
+  you: '<svg class="src" viewBox="0 0 16 16" aria-label="Added by you" role="img"><circle cx="8" cy="8" r="7" fill="currentColor" opacity=".35"/><path d="M8 4.5v7M4.5 8h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+};
 function tally() {
   const m = new Map();
-  for (const b of Object.values(vote.ballots)) {
+  for (const b of countedBallots()) {
     const t = m.get(b.key) || { key: b.key, name: b.name, count: 0 };
     t.count++; m.set(b.key, t);
   }
@@ -842,23 +873,34 @@ function renderVotes() {
     li.textContent = vote.open ? "Waiting for chat to vote…" : "No votes yet. Press Start voting, then chat types !votegame and a game name.";
     ul.appendChild(li);
   }
-  const voters = Object.keys(vote.ballots).length;
+  const voters = countedBallots().length;
   list.forEach((t, i) => {
     const li = document.createElement("li");
     li.className = "vote" + (t.count === top ? " lead" : "");
     li.style.setProperty("--c", `var(${VOTE_COLORS[i % VOTE_COLORS.length]})`);
     li.innerHTML = `<span class="vname"></span><span class="vcount"></span><span class="vtools"><button type="button">+</button><button type="button">×</button></span><div class="track"><div class="fill"></div></div><div class="voters"></div>`;
-    // who voted: chat names, extension viewers who shared their name, the rest counted
-    const named = [], seen = new Set(); let anon = 0;
-    for (const b of Object.values(vote.ballots)) {
+    // who voted, each with where they voted from; one name on both sites shows once, both icons
+    const people = new Map(), anon = { tw: 0, yt: 0 };
+    for (const [k, b] of Object.entries(vote.ballots)) {
       if (b.key !== t.key) continue;
-      if (b.anon || !b.user) { anon++; continue; }
-      if (!seen.has(b.user.toLowerCase())) { seen.add(b.user.toLowerCase()); named.push(b.user); }
+      const src = ballotSrc(k, b);
+      if (b.anon || !b.user) { anon[src === "yt" ? "yt" : "tw"]++; continue; }
+      const id = b.user.toLowerCase();
+      if (!people.has(id)) people.set(id, { name: b.user, srcs: new Set() });
+      people.get(id).srcs.add(src);
     }
-    const parts = [];
-    if (named.length) parts.push(named.slice(0, 8).join(", ") + (named.length > 8 ? ` +${named.length - 8} more` : ""));
-    if (anon) parts.push(`${anon} anonymous`);
-    li.querySelector(".voters").textContent = parts.join(" · ");
+    const box = li.querySelector(".voters");
+    const shown = [...people.values()];
+    for (const p of shown.slice(0, 8)) {
+      const s = document.createElement("span"); s.className = "voter";
+      for (const src of ["tw", "yt", "you"]) if (p.srcs.has(src)) s.insertAdjacentHTML("beforeend", SRC_ICON[src]);
+      s.append(p.name); box.appendChild(s);
+    }
+    if (shown.length > 8) { const s = document.createElement("span"); s.className = "voter"; s.textContent = `+${shown.length - 8} more`; box.appendChild(s); }
+    for (const src of ["tw", "yt"]) if (anon[src]) {
+      const s = document.createElement("span"); s.className = "voter anon";
+      s.insertAdjacentHTML("beforeend", SRC_ICON[src]); s.append(`${anon[src]} anonymous`); box.appendChild(s);
+    }
     li.querySelector(".vname").textContent = t.name;
     li.querySelector(".vcount").textContent = t.count;
     li.querySelector(".fill").style.width = (voters ? (t.count / voters) * 100 : 0) + "%";
@@ -917,7 +959,7 @@ async function endVoting(why) {
   if (!list.length) { vote.winner = null; $("feed").textContent = "Voting closed with no votes."; renderVotes(); return; }
   const top = list.filter(t => t.count === list[0].count);
   if (top.length === 1) {
-    vote.winner = { name: top[0].name, how: `Most votes · ${top[0].count} of ${Object.keys(vote.ballots).length}` };
+    vote.winner = { name: top[0].name, how: `Most votes · ${top[0].count} of ${countedBallots().length}` };
     saveVotes(); renderVotes();
     $("now").innerHTML = `<b></b> wins the vote`; $("now").style.setProperty("--c", "var(--accent)");
     $("now").querySelector("b").textContent = top[0].name;
@@ -943,7 +985,7 @@ async function spinVotes(entries, how) {
   highlight = index; drawWheel();
 }
 $("votespin").onclick = () => {
-  const list = tally(), n = Object.keys(vote.ballots).length;
+  const list = tally(), n = countedBallots().length;
   spinVotes(list, `Vote wheel · ${n} vote${n === 1 ? "" : "s"}, bigger slice for more votes`);
 };
 // ---------- Twitch extension ----------
