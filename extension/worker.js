@@ -1,0 +1,179 @@
+// Multiworld Wheel - vote server for the Twitch extension (Cloudflare Worker + D1).
+//
+// Viewers vote from the extension overlay; the streamer's wheel page sets the game list,
+// opens/closes voting, sets how many votes each viewer gets (1-5) and reads the votes.
+// Votes are kept per Twitch account, per round, one row per game voted for.
+//
+// Worker settings (Cloudflare dashboard > the worker > Settings):
+//   Bindings:  D1 database, variable name DB
+//   Variables: EXT_CLIENT_ID  - the extension's Client ID (text)
+//              EXT_SECRET     - the extension secret, as Twitch shows it (secret)
+//              STREAMER_KEY   - any long password you make up; the wheel page sends it (secret)
+// The tables are created on the first request.
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Streamer-Key",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...CORS } });
+const fail = (error, status) => json({ error }, status);
+
+// ---------- JWT (HS256 with the extension secret) ----------
+const b64ToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+function bytesToB64url(buf) {
+  let s = "";
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+const textToB64url = (t) => bytesToB64url(new TextEncoder().encode(t));
+let keyPromise = null;
+function hmacKey(env) {
+  keyPromise ??= crypto.subtle.importKey("raw", b64ToBytes(env.EXT_SECRET.trim()), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  return keyPromise;
+}
+async function verifyJwt(token, env) {
+  const [h, p, s] = (token || "").split(".");
+  if (!s) return null;
+  const ok = await crypto.subtle.verify("HMAC", await hmacKey(env), b64ToBytes(s), new TextEncoder().encode(h + "." + p));
+  if (!ok) return null;
+  const claims = JSON.parse(new TextDecoder().decode(b64ToBytes(p)));
+  if (claims.exp && claims.exp < Date.now() / 1000) return null;
+  return claims;
+}
+async function signJwt(claims, env) {
+  const head = textToB64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = textToB64url(JSON.stringify(claims));
+  const sig = await crypto.subtle.sign("HMAC", await hmacKey(env), new TextEncoder().encode(head + "." + body));
+  return head + "." + body + "." + bytesToB64url(sig);
+}
+
+// ---------- storage ----------
+let tablesReady = false;
+async function init(env) {
+  if (tablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS state (channel TEXT PRIMARY KEY, games TEXT NOT NULL DEFAULT '[]', open INTEGER NOT NULL DEFAULT 0, ends_at INTEGER NOT NULL DEFAULT 0, round INTEGER NOT NULL DEFAULT 1, max_votes INTEGER NOT NULL DEFAULT 1)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS votes (channel TEXT NOT NULL, round INTEGER NOT NULL, user TEXT NOT NULL, game TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (channel, round, user, game))"),
+  ]);
+  tablesReady = true;
+}
+async function getState(env, channel) {
+  const row = await env.DB.prepare("SELECT games, open, ends_at, round, max_votes FROM state WHERE channel = ?").bind(channel).first();
+  return row
+    ? { games: JSON.parse(row.games), open: !!row.open, endsAt: row.ends_at, round: row.round, maxVotes: row.max_votes }
+    : { games: [], open: false, endsAt: 0, round: 1, maxVotes: 1 };
+}
+async function myVotes(env, channel, round, user) {
+  const { results } = await env.DB.prepare("SELECT game FROM votes WHERE channel = ? AND round = ? AND user = ? ORDER BY at").bind(channel, round, user).all();
+  return results.map((r) => r.game);
+}
+async function tally(env, channel, round) {
+  const { results } = await env.DB.prepare("SELECT game, COUNT(*) AS n FROM votes WHERE channel = ? AND round = ? GROUP BY game").bind(channel, round).all();
+  return Object.fromEntries(results.map((r) => [r.game, r.n]));
+}
+const isOpen = (st) => st.open && (!st.endsAt || Date.now() < st.endsAt);
+
+// Tell every open overlay that the list or voting state changed (Twitch Extension PubSub).
+// The game list itself is not in the message (PubSub caps a message at 5 KB); overlays fetch it.
+async function broadcast(env, channel, st) {
+  try {
+    const jwt = await signJwt({
+      exp: Math.floor(Date.now() / 1000) + 60, user_id: channel, role: "external", channel_id: channel,
+      pubsub_perms: { send: ["broadcast"] },
+    }, env);
+    await fetch("https://api.twitch.tv/helix/extensions/pubsub", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + jwt, "Client-Id": env.EXT_CLIENT_ID, "Content-Type": "application/json" },
+      body: JSON.stringify({ target: ["broadcast"], broadcaster_id: channel, is_global_broadcast: false, message: JSON.stringify({ type: "state", open: st.open, endsAt: st.endsAt, round: st.round, maxVotes: st.maxVotes, count: st.games.length }) }),
+    });
+  } catch { /* overlays still pick it up on their next refresh */ }
+}
+
+// ---------- routes ----------
+async function viewer(request, env, path) {
+  const claims = await verifyJwt((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), env);
+  if (!claims?.channel_id) return fail("Not signed by Twitch", 401);
+  const channel = claims.channel_id;
+  // user_id only when the viewer shared their identity; the opaque id is stable per account either way
+  const user = claims.user_id || claims.opaque_user_id;
+  const st = await getState(env, channel);
+
+  if (path === "/viewer/state" && request.method === "GET") {
+    return json({ state: st, myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
+  }
+  // Tapping a game votes for it; tapping one already voted for takes the vote back.
+  // A viewer holds at most maxVotes votes, each on a different game.
+  if (path === "/viewer/vote" && request.method === "POST") {
+    if (!String(claims.opaque_user_id || "").startsWith("U")) return fail("Log in to Twitch to vote.", 403);
+    if (!isOpen(st)) return fail("Voting is closed.", 409);
+    const { game } = await request.json().catch(() => ({}));
+    if (!st.games.some((g) => g.name === game)) return fail("That game isn't on the list.", 400);
+    const mine = await myVotes(env, channel, st.round, user);
+    if (mine.includes(game)) {
+      await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ? AND game = ?").bind(channel, st.round, user, game).run();
+    } else if (st.maxVotes === 1 && mine.length) {
+      // one vote: moving it is the natural thing, so replace instead of refusing
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ?").bind(channel, st.round, user),
+        env.DB.prepare("INSERT INTO votes (channel, round, user, game, at) VALUES (?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now()),
+      ]);
+    } else if (mine.length >= st.maxVotes) {
+      return fail(`You've used all ${st.maxVotes} votes. Tap one of yours to take it back first.`, 409);
+    } else {
+      await env.DB.prepare("INSERT INTO votes (channel, round, user, game, at) VALUES (?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now()).run();
+    }
+    return json({ myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
+  }
+  return fail("Not found", 404);
+}
+
+async function admin(request, env, path, url) {
+  if (!env.STREAMER_KEY || request.headers.get("X-Streamer-Key") !== env.STREAMER_KEY) return fail("Wrong streamer key", 401);
+  const channel = (url.searchParams.get("channel") || "").trim();
+  if (!/^\d+$/.test(channel)) return fail("Channel ID must be a number", 400);
+  const st = await getState(env, channel);
+
+  if (path === "/admin/state" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    if (Array.isArray(body.games)) {
+      st.games = body.games.slice(0, 400)
+        .map((g) => ({ name: String(g.name || "").slice(0, 80), cat: String(g.cat || "").slice(0, 1) }))
+        .filter((g) => g.name);
+    }
+    if (typeof body.open === "boolean") st.open = body.open;
+    if (typeof body.endsAt === "number") st.endsAt = body.endsAt;
+    if (Number.isInteger(body.maxVotes)) st.maxVotes = Math.max(1, Math.min(5, body.maxVotes));
+    if (body.newRound) st.round += 1;
+    await env.DB.prepare(
+      "INSERT INTO state (channel, games, open, ends_at, round, max_votes) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(channel) DO UPDATE SET games = excluded.games, open = excluded.open, ends_at = excluded.ends_at, round = excluded.round, max_votes = excluded.max_votes"
+    ).bind(channel, JSON.stringify(st.games), st.open ? 1 : 0, st.endsAt, st.round, st.maxVotes).run();
+    await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round < ?").bind(channel, st.round).run();
+    await broadcast(env, channel, st);
+    return json({ state: st });
+  }
+  if (path === "/admin/ballots" && request.method === "GET") {
+    const { results } = await env.DB.prepare("SELECT user, game FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
+    return json({ round: st.round, open: isOpen(st), ballots: results });
+  }
+  return fail("Not found", 404);
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    const url = new URL(request.url);
+    try {
+      if (!env.DB) return fail("The worker has no D1 binding called DB", 500);
+      if (!env.EXT_SECRET || !env.EXT_CLIENT_ID) return fail("EXT_SECRET or EXT_CLIENT_ID is not set", 500);
+      await init(env);
+      if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
+      if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes" });
+      return fail("Not found", 404);
+    } catch (e) {
+      return fail("Server error: " + (e?.message || e), 500);
+    }
+  },
+};

@@ -186,6 +186,13 @@ details[open] { display: grid; gap: 8px; }
 .vote .fill { height: 100%; background: var(--c); }
 .vote .vtools { display: flex; gap: 2px; }
 .vote .vtools button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 6px; font-size: 12px; width: 26px; height: 24px; cursor: pointer; }
+.extbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.extbox summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); }
+.extbox[open] { gap: 8px; }
+.extgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
+.extgrid label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.extgrid input { min-width: 0; }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
 .winner small { opacity: 0.75; font-size: 12px; }
@@ -287,11 +294,22 @@ details[open] { display: grid; gap: 8px; }
       <button class="btn twitch" id="connect">Connect chat</button>
       <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span>
     </div>
-    <div class="howto">Chat votes with <code>!votegame Game Name</code>, or from the vote page. One vote per viewer; voting again changes their vote.</div>
-    <div class="chatrow">
-      <button class="btn ghost" id="viewerlink" type="button">Copy vote page link</button>
-      <span class="note" id="viewerlinknote">A page listing your switched-on games for chat to vote from. Use it as your <code>!vote</code> command.</span>
-    </div>
+    <div class="howto">Chat votes with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
+    <details class="extbox" id="extbox">
+      <summary>Twitch extension <span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span></summary>
+      <div class="extgrid">
+        <label>Vote server <input type="text" id="extserver" placeholder="https://….workers.dev" autocomplete="off"></label>
+        <label>Channel ID <input type="text" id="extchannel" inputmode="numeric" placeholder="Shown in the extension's panel" autocomplete="off"></label>
+        <label>Streamer key <input type="password" id="extkey" autocomplete="off"></label>
+      </div>
+      <div class="chatrow">
+        <label class="note">Votes per viewer
+          <select id="extmax"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+        <label class="note">Games shown
+          <select id="extgames"><option value="on">Switched-on games</option><option value="all">Whole library</option></select></label>
+        <button class="btn ghost" id="extsave" type="button">Save and test</button>
+      </div>
+    </details>
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
     </div>
@@ -852,13 +870,17 @@ $("votestart").onclick = () => {
   const mins = Math.max(0, Math.min(120, parseFloat($("minutes").value) || 0));
   vote.open = true; vote.winner = null;
   vote.endsAt = mins > 0 ? Date.now() + mins * 60000 : 0;
+  dropExtBallots();
   saveVotes(); renderVotes(); tickTimer();
   $("feed").textContent = mins > 0 ? `Voting open for ${mins} minute${mins === 1 ? "" : "s"}.` : "Voting open until you end it.";
+  // a new round on the server: the overlay pops up for viewers with an empty ballot
+  extPush({ open: true, endsAt: vote.endsAt, newRound: true });
 };
 $("votestop").onclick = () => endVoting("early");
 async function endVoting(why) {
   if (!vote.open) return;
   vote.open = false; saveVotes(); tickTimer();
+  if (extReady()) { await extPull(); extPush({ open: false }); }  // last votes in, then close the overlay
   const list = tally();
   if (!list.length) { vote.winner = null; $("feed").textContent = "Voting closed with no votes."; renderVotes(); return; }
   const top = list.filter(t => t.count === list[0].count);
@@ -892,35 +914,82 @@ $("votespin").onclick = () => {
   const list = tally(), n = Object.keys(vote.ballots).length;
   spinVotes(list, `Vote wheel · ${n} vote${n === 1 ? "" : "s"}, bigger slice for more votes`);
 };
-// Vote page link: the switched-on games ride in the link itself (category letter + name per
-// line, deflated and base64url'd), so the page needs no server.
-const VOTE_PAGE = "https://fuzzynessuk.github.io/multiworld-wheel/vote.html";
-async function encodeList(lines) {
-  const bytes = new TextEncoder().encode(lines.join("\n"));
-  let out = bytes, kind = "p";
-  if (window.CompressionStream) {
-    try { out = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); kind = "z"; } catch {}
-  }
-  let s = ""; for (const b of out) s += String.fromCharCode(b);
-  return kind + btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// ---------- Twitch extension ----------
+// The vote server (extension/worker.js) holds the list viewers see and their votes. This page
+// sends it the list, the votes-per-viewer setting and open/closed, and pulls the votes every
+// few seconds while voting is open. Extension votes are kept as "ext:<viewer>:<game>" ballots,
+// so a viewer with several votes counts once per game.
+let ext = Object.assign({ server: "", channel: "", key: "", maxVotes: 1, games: "on" }, lsGet("mw-ext", {}));
+const extReady = () => !!(ext.server && ext.channel && ext.key);
+function extConn(text, state) {
+  const el = $("extconn"); el.className = "conn" + (state ? " " + state : "");
+  el.querySelector("span").textContent = text;
 }
-$("viewerlink").onclick = async () => {
-  const note = $("viewerlinknote");
-  const list = sortedGames().filter(g => g.enabled && g.category);
-  if (!list.length) { note.textContent = "Switch some games on in the library first."; return; }
-  const ch = $("channel").value.trim().toLowerCase().replace(/^#|^https?:\/\/(www\.)?twitch\.tv\//, "").replace(/\/.*$/, "") || "fuzzyness";
-  const url = `${VOTE_PAGE}#c=${encodeURIComponent(ch)}&g=${await encodeList(list.map(g => g.category[0] + g.name))}`;
-  const tooLong = url.length > 480 ? " That's too long for a Twitch chat message; switch a few games off and copy again." : "";
-  try { await navigator.clipboard.writeText(url); note.textContent = `Copied: ${list.length} games, ${url.length} characters.${tooLong}`; }
-  catch { note.textContent = url; }
+async function extCall(path, init = {}) {
+  const url = ext.server.replace(/\/+$/, "") + path + "?channel=" + encodeURIComponent(ext.channel);
+  let r;
+  try { r = await fetch(url, { ...init, headers: { "X-Streamer-Key": ext.key, "Content-Type": "application/json" } }); }
+  catch { throw new Error(window.claude ? "claude.ai pages can't reach the vote server; use the GitHub page." : "Couldn't reach the vote server. Check its address."); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `The vote server said ${r.status}`);
+  return body;
+}
+function extGameList() {
+  return sortedGames().filter(g => g.category && (ext.games === "all" || g.enabled)).map(g => ({ name: g.name, cat: g.category[0] }));
+}
+async function extPush(extra = {}) {
+  if (!extReady()) return;
+  try {
+    const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, ...extra }) });
+    extConn(`${b.state.games.length} games · ${b.state.open ? "voting open" : "voting closed"}`, "on");
+  } catch (e) { extConn(e.message, "err"); }
+}
+let extPulling = false;
+async function extPull() {
+  if (!extReady() || extPulling) return;
+  extPulling = true;
+  try {
+    const b = await extCall("/admin/ballots");
+    const before = Object.keys(vote.ballots).filter(k => k.startsWith("ext:")).length;
+    for (const k of Object.keys(vote.ballots)) if (k.startsWith("ext:")) delete vote.ballots[k];
+    for (const v of b.ballots) {
+      const match = libraryMatch(v.game);
+      const key = match ? "lib:" + match.id : "txt:" + norm(v.game);
+      vote.ballots[`ext:${v.user}:${key}`] = { key, name: match ? match.name : v.game, user: "extension" };
+    }
+    saveVotes();
+    if (b.ballots.length !== before) { $("feed").textContent = `${b.ballots.length} vote${b.ballots.length === 1 ? "" : "s"} from the extension`; renderVotes(); }
+    extConn(`${b.ballots.length} extension vote${b.ballots.length === 1 ? "" : "s"}`, "on");
+  } catch (e) { extConn(e.message, "err"); }
+  extPulling = false;
+}
+function dropExtBallots() { for (const k of Object.keys(vote.ballots)) if (k.startsWith("ext:")) delete vote.ballots[k]; saveVotes(); }
+setInterval(() => { if (vote.open) extPull(); }, 3000);
+
+function fillExtForm() {
+  $("extserver").value = ext.server; $("extchannel").value = ext.channel; $("extkey").value = ext.key;
+  $("extmax").value = String(ext.maxVotes); $("extgames").value = ext.games;
+  if (extReady()) extConn("Saved"); else extConn("Not set up");
+}
+$("extsave").onclick = async () => {
+  ext.server = $("extserver").value.trim(); ext.channel = $("extchannel").value.trim(); ext.key = $("extkey").value;
+  lsSet("mw-ext", ext);
+  if (!extReady()) { extConn("Fill in all three boxes", "err"); return; }
+  extConn("Testing…");
+  await extPush();
 };
+$("extmax").onchange = () => { ext.maxVotes = Number($("extmax").value); lsSet("mw-ext", ext); extPush(); };
+$("extgames").onchange = () => { ext.games = $("extgames").value; lsSet("mw-ext", ext); extPush(); };
+fillExtForm();
 $("libonly").onchange =() => { vote.libOnly = $("libonly").checked; saveVotes(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
   const b = $("clearvotes");
   if (clearArmed) {
     clearTimeout(clearArmed); clearArmed = null; b.textContent = "Clear votes";
-    vote.ballots = {}; vote.winner = null; saveVotes(); $("feed").textContent = "Votes cleared."; renderVotes(); return;
+    vote.ballots = {}; vote.winner = null; saveVotes(); $("feed").textContent = "Votes cleared."; renderVotes();
+    extPush({ newRound: true });  // clears the extension's votes too
+    return;
   }
   b.textContent = "Clear all votes?";
   clearArmed = setTimeout(() => { clearArmed = null; b.textContent = "Clear votes"; }, 2500);

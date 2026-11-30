@@ -1,0 +1,161 @@
+// Multiworld Wheel vote overlay. Shows a Vote pill while voting is open; the panel lists every
+// game the streamer sent, with category tabs and search. Each viewer has 1-5 votes (the
+// streamer sets it), each on a different game; tapping one of your games takes that vote back.
+const SERVER = window.MW_SERVER;
+const CATS = [
+  { id: "s", name: "Short", color: "--short" },
+  { id: "l", name: "Long", color: "--long" },
+  { id: "f", name: "Fun", color: "--fun" },
+  { id: "m", name: "Meme", color: "--meme" },
+];
+const $ = (id) => document.getElementById(id);
+
+let auth = null, state = null, myVotes = [], counts = {}, panelOpen = false, busy = false;
+let catFilter = "all";
+
+function msg(text, kind = "") { const el = $("msg"); el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+const loggedIn = () => String(auth?.userId || "").startsWith("U");
+const isOpen = () => !!state && state.open && (!state.endsAt || Date.now() < state.endsAt);
+const maxVotes = () => state?.maxVotes || 1;
+
+async function call(path, init = {}) {
+  const r = await fetch(SERVER + path, { ...init, headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/json" } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || "The vote server didn't answer.");
+  return body;
+}
+
+async function refresh() {
+  if (!auth) return;
+  try {
+    const b = await call("/viewer/state");
+    applyState(b.state);
+    myVotes = b.myVotes || []; counts = b.tally || {};
+    render();
+  } catch { /* stays as it is until the next update */ }
+}
+
+function applyState(next) {
+  const wasOpen = isOpen();
+  const newRound = state && next.round !== state.round;
+  state = { ...(state || {}), ...next };
+  if (newRound) { myVotes = []; counts = {}; msg(""); }
+  // voting just opened: pop the panel open once; closing it keeps it closed until the next round
+  if (isOpen() && (!wasOpen || newRound)) panelOpen = true;
+}
+
+function fmt(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function subtitle() {
+  if (!isOpen()) return "Voting is closed.";
+  if (!loggedIn()) return "Log in to Twitch to vote.";
+  const n = maxVotes(), left = n - myVotes.length;
+  if (n === 1) return myVotes.length ? "Tap another game to move your vote." : "Pick one game.";
+  return left > 0 ? `${left} of ${n} votes left. Tap one of yours to take it back.` : `All ${n} votes used. Tap one of yours to take it back.`;
+}
+
+function renderCats() {
+  const present = CATS.filter(c => state.games.some(g => g.cat === c.id));
+  const box = $("cats"); box.textContent = "";
+  box.hidden = present.length < 2;
+  if (catFilter !== "all" && !present.some(c => c.id === catFilter)) catFilter = "all";
+  for (const c of [{ id: "all", name: "All" }, ...present]) {
+    const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "tab");
+    b.textContent = c.name;
+    if (c.color) b.style.setProperty("--c", `var(${c.color})`);
+    b.setAttribute("aria-selected", String(catFilter === c.id));
+    b.onclick = () => { catFilter = c.id; render(); };
+    box.appendChild(b);
+  }
+}
+
+function render() {
+  const open = isOpen();
+  const haveList = !!state && (state.games?.length || 0) > 0;
+  $("pill").hidden = !haveList || !open || panelOpen;
+  $("pilltext").textContent = myVotes.length
+    ? (maxVotes() === 1 ? `You voted: ${myVotes[0]}` : `Your votes: ${myVotes.length} of ${maxVotes()}`)
+    : "Vote for the next game";
+  $("panel").hidden = !haveList || !panelOpen;
+  if (!haveList || !panelOpen) return;
+
+  $("sub").textContent = subtitle();
+  $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
+  $("search").hidden = state.games.length < 8;
+  renderCats();
+
+  const q = $("search").value.trim().toLowerCase();
+  const full = myVotes.length >= maxVotes() && maxVotes() > 1;
+  const list = state.games.filter(g => (catFilter === "all" || g.cat === catFilter) && (!q || g.name.toLowerCase().includes(q)));
+  const ul = $("games"); ul.textContent = "";
+  if (!list.length) {
+    const li = document.createElement("li"); li.className = "empty";
+    li.textContent = q ? `No games match "${$("search").value.trim()}".` : "No games in this category.";
+    ul.appendChild(li);
+  }
+  for (const g of list) {
+    const mine = myVotes.includes(g.name);
+    const li = document.createElement("li");
+    const b = document.createElement("button"); b.type = "button";
+    b.className = "game" + (mine ? " mine" : "");
+    const cat = CATS.find(c => c.id === g.cat);
+    if (cat) b.style.setProperty("--c", `var(${cat.color})`);
+    b.innerHTML = '<span class="name"></span><span class="cat"></span><span class="count"></span>';
+    b.querySelector(".name").textContent = g.name;
+    b.querySelector(".cat").textContent = (cat ? cat.name : "") + (mine ? (cat ? " · " : "") + "your vote" : "");
+    b.querySelector(".count").textContent = counts[g.name] ? String(counts[g.name]) : "";
+    b.setAttribute("aria-pressed", String(mine));
+    b.disabled = !open || !loggedIn() || busy || (full && !mine);
+    b.onclick = () => vote(g.name);
+    li.appendChild(b); ul.appendChild(li);
+  }
+}
+
+async function vote(name) {
+  if (busy) return;
+  const removing = myVotes.includes(name);
+  busy = true; msg(removing ? "Taking your vote back…" : "Sending your vote…"); render();
+  try {
+    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name }) });
+    myVotes = b.myVotes || []; counts = b.tally || {};
+    msg(removing ? `Took your vote off ${name}.` : `Voted for ${name}.`, "ok");
+  } catch (e) { msg(e.message, "err"); }
+  busy = false; render();
+}
+
+$("pill").onclick = () => { panelOpen = true; render(); refresh(); };
+$("close").onclick = () => { panelOpen = false; render(); };
+$("search").oninput = render;
+
+// countdown, and closing the vote when the timer runs out
+setInterval(() => {
+  if (!state || !state.endsAt) return;
+  if (state.open && Date.now() >= state.endsAt + 200 && !state._expired) { state._expired = true; render(); return; }
+  if (!$("panel").hidden) $("timer").textContent = isOpen() ? fmt(state.endsAt - Date.now()) : "";
+}, 500);
+
+Twitch.ext.onAuthorized((a) => {
+  const first = !auth;
+  auth = a;
+  if (first) refresh();
+  if (Twitch.ext.viewer.role === "broadcaster") {
+    $("chanid").hidden = false;
+    $("chanid").textContent = `Your channel ID (for the wheel page): ${a.channelId}`;
+  }
+});
+// The streamer changed something: the message has the voting state; the list is fetched
+Twitch.ext.listen("broadcast", (_target, _type, message) => {
+  try {
+    const m = JSON.parse(message);
+    if (m.type !== "state") return;
+    applyState({ open: m.open, endsAt: m.endsAt, round: m.round, maxVotes: m.maxVotes });
+    render();
+    // spread the refetch over a couple of seconds so every viewer doesn't hit the server at once
+    setTimeout(refresh, Math.random() * 2500);
+  } catch { /* ignore anything else */ }
+});
+// a slow safety refresh, in case a broadcast is missed
+setInterval(() => { if (auth && (isOpen() || panelOpen)) refresh(); }, 30000);

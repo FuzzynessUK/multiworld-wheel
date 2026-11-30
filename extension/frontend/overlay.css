@@ -1,0 +1,57 @@
+/* Overlay over the video: transparent everywhere except the Vote pill and the panel.
+   Dark panel because it sits on top of the stream. Red pick colour matches the wheel's pointer. */
+:root {
+  --panel: rgba(20, 22, 38, 0.94); --ink: #eceefb; --muted: #a3a9c9; --line: rgba(255, 255, 255, 0.14);
+  --row: rgba(255, 255, 255, 0.06); --pick: #ff4148; --good: #4fd08a; --twitch: #a970ff;
+  --short: #2fc7b4; --long: #8d84ff; --fun: #ffb02e; --meme: #ff6fae;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+  font: 14px/1.4 "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); }
+
+.pill { position: absolute; top: 72px; right: 12px; display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--twitch); color: #fff; font: 600 14px inherit; font-family: inherit;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.panel { position: absolute; top: 72px; right: 12px; width: min(320px, calc(100% - 24px)); max-height: calc(100% - 150px);
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); overflow: hidden; }
+.panel header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: start; padding: 12px 12px 8px 14px; }
+h1 { margin: 0; font-size: 16px; font-weight: 700; }
+.sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.timer { font: 600 15px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.close { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer; }
+
+.tools { display: grid; gap: 6px; padding: 0 10px 6px; }
+.tools input { width: 100%; font: inherit; color: var(--ink); background: var(--row); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.tools input::placeholder { color: var(--muted); }
+.cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.cats button { font: 600 12px inherit; font-family: inherit; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.cats button[aria-selected=true] { color: #14182a; background: var(--c, var(--ink)); border-color: var(--c, var(--ink)); }
+.empty { color: var(--muted); padding: 8px 4px; font-size: 13px; }
+.games { list-style: none; margin: 0; padding: 4px 10px 6px; display: grid; gap: 5px; overflow-y: auto; min-height: 0; }
+.game { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px;
+  text-align: left; padding: 8px 10px; border-radius: 9px; cursor: pointer; font: inherit; color: var(--ink);
+  background: var(--row); border: 2px solid transparent; }
+.game:hover { border-color: var(--line); }
+.game .name { font-weight: 600; overflow-wrap: anywhere; }
+.game .cat { grid-column: 1; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--c, var(--muted)); }
+.game .count { grid-row: 1 / span 2; grid-column: 2; font: 600 14px ui-monospace, Consolas, monospace; color: var(--muted); }
+.game.mine { border-color: var(--pick); }
+.game.mine .count { color: var(--pick); }
+.game:disabled { cursor: default; opacity: 0.7; }
+button:focus-visible { outline: 2px solid var(--twitch); outline-offset: 2px; }
+
+.msg { margin: 0; padding: 6px 14px 12px; font-size: 12px; color: var(--muted); min-height: 1.2em; }
+.msg.ok { color: var(--good); } .msg.err { color: var(--pick); }
+.chanid { margin: 0; padding: 0 14px 12px; font-size: 11px; color: var(--muted); user-select: all; }
+
+.config { padding: 20px; background: #18181b; min-height: 100%; overflow: auto; }
+.config h1 { font-size: 18px; margin-bottom: 8px; }
+.config p, .config li { color: var(--muted); max-width: 60ch; }
+.config strong { color: var(--ink); }
