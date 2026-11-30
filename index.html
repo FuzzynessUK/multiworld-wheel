@@ -187,7 +187,11 @@ details[open] { display: grid; gap: 8px; }
 .vote .vtools { display: flex; gap: 2px; }
 .vote .vtools button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 6px; font-size: 12px; width: 26px; height: 24px; cursor: pointer; }
 .extbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-.extbox summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); }
+.extbox summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); flex-wrap: wrap; }
+.extbox summary .stitle { font-weight: 600; }
+.extbox summary .sright { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.btn.small { padding: 4px 14px; font-size: 12px; }
+.btn.small.ghost { padding: 3px 13px; }
 .extbox[open] { gap: 8px; }
 .extgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 @media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
@@ -298,16 +302,13 @@ details[open] { display: grid; gap: 8px; }
   <!-- RIGHT: vote mode -->
   <section class="panel vote-only" aria-label="Chat votes">
     <details class="extbox" id="twbox">
-      <summary>Twitch chat <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span></summary>
+      <summary><span class="stitle">Twitch chat</span><span class="sright"><span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span><button class="btn small twitch" id="connect" type="button">Connect</button></span></summary>
       <div class="extgrid one">
         <label>Twitch channel <input type="text" id="channel" placeholder="Your channel name" autocomplete="off"></label>
       </div>
-      <div class="chatrow">
-        <button class="btn twitch" id="connect" type="button">Connect chat</button>
-      </div>
     </details>
     <details class="extbox" id="extbox">
-      <summary>Twitch extension <span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span></summary>
+      <summary><span class="stitle">Twitch extension</span><span class="sright"><span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span><button class="btn small ghost" id="extsave" type="button">Connect</button></span></summary>
       <div class="extgrid">
         <label>Vote server <input type="text" id="extserver" placeholder="https://….workers.dev" autocomplete="off"></label>
         <label>Channel ID <input type="text" id="extchannel" inputmode="numeric" placeholder="Shown in the extension's panel" autocomplete="off"></label>
@@ -318,19 +319,15 @@ details[open] { display: grid; gap: 8px; }
           <select id="extmax"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
         <label class="note">Games shown
           <select id="extgames"><option value="on">Switched-on games</option><option value="all">Whole library</option></select></label>
-        <button class="btn ghost" id="extsave" type="button">Save and test</button>
       </div>
     </details>
     <details class="extbox" id="ytbox">
-      <summary>YouTube chat <span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span></summary>
+      <summary><span class="stitle">YouTube chat</span><span class="sright"><span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span><button class="btn small ghost" id="ytconnect" type="button">Connect</button></span></summary>
       <div class="extgrid yt">
         <label>Channel or stream link <input type="text" id="ytsource" placeholder="@yourchannel or a youtube.com/live/… link" autocomplete="off"></label>
         <label>Google API key <input type="password" id="ytkey" autocomplete="off"></label>
       </div>
-      <div class="chatrow">
-        <button class="btn ghost" id="ytconnect" type="button">Connect YouTube chat</button>
-        <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
-      </div>
+      <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
     </details>
     <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
     <div class="chatrow">
@@ -1076,7 +1073,7 @@ let ytChat = null;   // { chatId, page, timer }
 function ytConn(text, state) {
   const el = $("ytconn"); el.className = "conn" + (state ? " " + state : "");
   el.querySelector("span").textContent = text;
-  $("ytconnect").textContent = ytChat ? "Disconnect" : "Connect YouTube chat";
+  $("ytconnect").textContent = ytChat ? "Disconnect" : "Connect";
 }
 function ytErrorText(reason, message) {
   return ({
@@ -1186,6 +1183,8 @@ $("ytconnect").onclick = async () => {
   ytConn($("ytconn").querySelector("span").textContent, $("ytconn").classList.contains("err") ? "err" : ytChat ? "on" : "");
 };
 $("ytsource").value = yt.source; $("ytkey").value = yt.key;
+// Connect buttons sit on each section's title line: clicking one shouldn't also fold the section
+document.querySelectorAll(".extbox summary button").forEach(b => b.addEventListener("click", e => e.preventDefault()));
 $("libonly").onchange =() => { vote.libOnly = $("libonly").checked; saveVotes(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
@@ -1212,7 +1211,7 @@ let ws = null, wantConnected = false, retry = null;
 function setConn(text, state) {
   const el = $("conn"); el.className = "conn" + (state ? " " + state : "");
   el.querySelector("span").textContent = text;
-  $("connect").textContent = wantConnected ? "Disconnect" : "Connect chat";
+  $("connect").textContent = wantConnected ? "Disconnect" : "Connect";
 }
 function connectTwitch() {
   const channel = $("channel").value.trim().toLowerCase().replace(/^#|^https?:\/\/(www\.)?twitch\.tv\//, "").replace(/\/.*$/, "");
