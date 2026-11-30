@@ -94,7 +94,9 @@ body[data-mode=pick] .vote-only, body[data-mode=vote] .pick-only { display: none
 canvas { width: 100%; height: 100%; display: block; }
 .pointer { position: absolute; top: 50%; right: -8px; transform: translateY(-50%); width: 0; height: 0;
   border-top: 16px solid transparent; border-bottom: 16px solid transparent; border-right: 30px solid var(--pointer);
-  filter: drop-shadow(0 0 1px rgba(0,0,0,.7)) drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+  /* white outline: four hard white shadows round the triangle, then a soft drop shadow */
+  filter: drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff)
+          drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
 .btn.stop { background: var(--pointer); color: #ffffff; font-size: 18px; padding: 12px 40px; }
 .btn.stop:disabled { opacity: 0.6; }
 .now { min-height: 1.5em; font-weight: 600; text-align: center; font-size: 16px; }
