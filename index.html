@@ -413,7 +413,7 @@ function segAngles(segs) {
   return segs.map(s => { const span = (s.weight / total) * Math.PI * 2; const r = [a, span]; a += span; return r; });
 }
 function drawWheel() {
-  const W = canvas.width, R = W / 2 - 14;
+  const W = canvas.width, R = W / 2 - 4;
   ctx.clearRect(0, 0, W, W);
   let segs = wheelSegs, preview = false;
   if (!segs.length) {
@@ -425,7 +425,6 @@ function drawWheel() {
   const ink = cssVar("--ink"), panel = cssVar("--panel");
   const angles = segAngles(segs);
   ctx.save(); ctx.translate(W / 2, W / 2);
-  ctx.beginPath(); ctx.arc(0, 0, R + 10, 0, Math.PI * 2); ctx.fillStyle = ink; ctx.fill();
   segs.forEach((s, i) => {
     const [start, span] = angles[i], a0 = rotation + start;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + span); ctx.closePath();
@@ -448,8 +447,7 @@ function drawWheel() {
     ctx.fillText(label, R - 24, 0);
     ctx.restore();
   });
-  ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.fillStyle = panel; ctx.fill();
-  ctx.lineWidth = 8; ctx.strokeStyle = ink; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 48, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill();
   ctx.restore();
 }
 function pickWeighted(segs) {
