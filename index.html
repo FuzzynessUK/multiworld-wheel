@@ -939,9 +939,13 @@ function extGameList() {
 }
 async function extPush(extra = {}) {
   if (!extReady()) return;
+  if (!extGameList().length) {
+    extConn(ext.games === "all" ? "No games to send: give your library games a category" : "No games to send: switch some games on (or show the whole library)", "err");
+    $("feed").textContent = "The Twitch extension has no games to show. Add games to the library on this page, give them a category and switch them on.";
+  }
   try {
     const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, ...extra }) });
-    extConn(`${b.state.games.length} games · ${b.state.open ? "voting open" : "voting closed"}`, "on");
+    if (b.state.games.length) extConn(`${b.state.games.length} games · ${b.state.open ? "voting open" : "voting closed"}`, "on");
   } catch (e) { extConn(e.message, "err"); }
 }
 let extPulling = false;
