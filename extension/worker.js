@@ -33,9 +33,22 @@ function bytesToB64url(buf) {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 const textToB64url = (t) => bytesToB64url(new TextEncoder().encode(t));
+// What is wrong with EXT_SECRET, or null when it looks like a Twitch extension secret
+// (base64 of 32 bytes: 44 characters ending in "="). Never reveals the secret itself.
+function secretProblem(env) {
+  const s = String(env.EXT_SECRET || "").trim();
+  if (!s) return "EXT_SECRET is empty";
+  const bad = s.replace(/[A-Za-z0-9+/=_-]/g, "");
+  if (bad) return `EXT_SECRET has ${bad.length} character(s) that can't be in a Twitch secret (spaces, quotes or similar)`;
+  try { b64ToBytes(s); } catch { return `EXT_SECRET isn't valid base64 (${s.length} characters; a Twitch secret is usually 44 ending in "=")`; }
+  return null;
+}
 let keyPromise = null;
 function hmacKey(env) {
-  keyPromise ??= crypto.subtle.importKey("raw", b64ToBytes(env.EXT_SECRET.trim()), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  const problem = secretProblem(env);
+  if (problem) throw new Error(problem);
+  keyPromise ??= crypto.subtle.importKey("raw", b64ToBytes(env.EXT_SECRET.trim()), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"])
+    .catch((e) => { keyPromise = null; throw e; });  // don't keep a failed key around
   return keyPromise;
 }
 async function verifyJwt(token, env) {
@@ -175,7 +188,18 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes" });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 3 });
+      // settings check, safe to open in a browser: says what is wrong, never shows a value
+      if (url.pathname === "/check") {
+        const s = String(env.EXT_SECRET || "").trim();
+        return json({
+          version: 3,
+          database: !!env.DB,
+          clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
+          secret: secretProblem(env) || `looks right (${s.length} characters)`,
+          streamerKey: env.STREAMER_KEY ? "set" : "missing",
+        });
+      }
       return fail("Not found", 404);
     } catch (e) {
       return fail("Server error: " + (e?.message || e), 500);
