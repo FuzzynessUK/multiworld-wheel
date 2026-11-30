@@ -152,9 +152,11 @@ async function viewer(request, env, path) {
   }
   // The viewer shared their identity after voting: put their name on the votes they have
   if (path === "/viewer/name" && request.method === "POST") {
-    const name = nameOf(await request.json().catch(() => ({})));
-    if (name) await env.DB.prepare("UPDATE votes SET name = ? WHERE channel = ? AND round = ? AND user = ?").bind(name, channel, st.round, user).run();
-    return json({ ok: !!name });
+    // ...or ticked "Vote anonymously" again: take the name off
+    const body = await request.json().catch(() => ({}));
+    const name = body.anonymous ? null : nameOf(body);
+    if (name || body.anonymous) await env.DB.prepare("UPDATE votes SET name = ? WHERE channel = ? AND round = ? AND user = ?").bind(name, channel, st.round, user).run();
+    return json({ ok: true, named: !!name });
   }
   return fail("Not found", 404);
 }

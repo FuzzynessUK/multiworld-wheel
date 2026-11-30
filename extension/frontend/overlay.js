@@ -98,7 +98,7 @@ function render() {
   if (!haveList || !panelOpen) return;
 
   $("sub").textContent = subtitle();
-  renderShare();
+  renderAnon();
   $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
   $("search").hidden = state.games.length < 8;
   // the channel ID note is only for setting up; once the list loads the broadcaster doesn't need it
@@ -147,34 +147,45 @@ async function loadName() {
       });
       const b = await r.json();
       myName = b.data?.[0]?.display_name || "";
-      // votes made before sharing get the name too
-      if (myName && myVotes.length) call("/viewer/name", { method: "POST", body: JSON.stringify({ name: myName }) }).catch(() => {});
+      // they unticked "Vote anonymously" before sharing: votes already made get the name too
+      if (myName && !wantAnon) syncName();
     } catch { /* the votes still count, just without a name */ }
     nameLookup = null;
     render();
   })();
 }
-function renderShare() {
-  const box = $("share");
-  box.hidden = !loggedIn() || !isOpen();
-  if (box.hidden) return;
-  if (shared()) {
-    $("sharetext").textContent = myName ? `Voting as ${myName}.` : "";
-    $("sharebtn").hidden = true;
-    box.hidden = !myName;
-  } else {
-    $("sharetext").textContent = "The streamer sees your votes without your name.";
-    $("sharebtn").hidden = false;
-  }
+
+// "Vote anonymously" tick box. Ticked (the default): votes go without a name. Unticked: the
+// first time, Twitch asks the viewer to share their identity; then the name goes with every
+// vote, including ones already made. Ticking it again takes the name off them.
+let wantAnon = true;
+try { wantAnon = localStorage.getItem("mw-anon") !== "0"; } catch { /* stays anonymous */ }
+const anonymous = () => wantAnon || !shared() || !myName;
+function syncName() {
+  if (!myVotes.length) return;
+  call("/viewer/name", { method: "POST", body: JSON.stringify(anonymous() ? { anonymous: true } : { name: myName }) }).catch(() => {});
 }
-$("sharebtn").onclick = () => { try { Twitch.ext.actions.requestIdShare(); } catch { msg("Twitch didn't open the sharing box. Try again.", "err"); } };
+function renderAnon() {
+  $("anonrow").hidden = !loggedIn() || !isOpen();
+  $("anon").checked = anonymous();
+  $("anonnote").textContent = anonymous() ? "" : `(as ${myName})`;
+}
+$("anon").onchange = () => {
+  wantAnon = $("anon").checked;
+  try { localStorage.setItem("mw-anon", wantAnon ? "1" : "0"); } catch { /* this visit only */ }
+  if (!wantAnon && !shared()) {
+    // Twitch's own sharing box; if they say yes, onAuthorized runs again and loadName finishes the job
+    try { Twitch.ext.actions.requestIdShare(); } catch { msg("Twitch didn't open the sharing box. Try again.", "err"); }
+  } else syncName();
+  render();
+};
 
 async function vote(name) {
   if (busy) return;
   const removing = myVotes.includes(name);
   busy = true; msg(removing ? "Taking your vote back…" : "Sending your vote…"); render();
   try {
-    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name, name: myName }) });
+    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name, name: anonymous() ? "" : myName }) });
     myVotes = b.myVotes || []; counts = b.tally || {};
     msg(removing ? `Took your vote off ${name}.` : `Voted for ${name}.`, "ok");
   } catch (e) { msg(e.message, "err"); }
