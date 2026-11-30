@@ -98,6 +98,7 @@ function render() {
   if (!haveList || !panelOpen) return;
 
   $("sub").textContent = subtitle();
+  renderShare();
   $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
   $("search").hidden = state.games.length < 8;
   // the channel ID note is only for setting up; once the list loads the broadcaster doesn't need it
@@ -131,12 +132,49 @@ function render() {
   }
 }
 
+// ---------- the viewer's name ----------
+// Twitch only tells an extension who a viewer is once they press Share in Twitch's own
+// dialog (Twitch.ext.actions.requestIdShare). Then viewer.id is set and the name is looked
+// up from Twitch; it goes with each vote so the streamer sees who voted for what.
+let myName = "", nameLookup = null;
+const shared = () => !!Twitch.ext.viewer.id;
+async function loadName() {
+  if (!shared() || myName || nameLookup || !auth?.helixToken) return;
+  nameLookup = (async () => {
+    try {
+      const r = await fetch("https://api.twitch.tv/helix/users?id=" + encodeURIComponent(Twitch.ext.viewer.id), {
+        headers: { "Client-Id": auth.clientId, Authorization: "Extension " + auth.helixToken },
+      });
+      const b = await r.json();
+      myName = b.data?.[0]?.display_name || "";
+      // votes made before sharing get the name too
+      if (myName && myVotes.length) call("/viewer/name", { method: "POST", body: JSON.stringify({ name: myName }) }).catch(() => {});
+    } catch { /* the votes still count, just without a name */ }
+    nameLookup = null;
+    render();
+  })();
+}
+function renderShare() {
+  const box = $("share");
+  box.hidden = !loggedIn() || !isOpen();
+  if (box.hidden) return;
+  if (shared()) {
+    $("sharetext").textContent = myName ? `Voting as ${myName}.` : "";
+    $("sharebtn").hidden = true;
+    box.hidden = !myName;
+  } else {
+    $("sharetext").textContent = "The streamer sees your votes without your name.";
+    $("sharebtn").hidden = false;
+  }
+}
+$("sharebtn").onclick = () => { try { Twitch.ext.actions.requestIdShare(); } catch { msg("Twitch didn't open the sharing box. Try again.", "err"); } };
+
 async function vote(name) {
   if (busy) return;
   const removing = myVotes.includes(name);
   busy = true; msg(removing ? "Taking your vote back…" : "Sending your vote…"); render();
   try {
-    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name }) });
+    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name, name: myName }) });
     myVotes = b.myVotes || []; counts = b.tally || {};
     msg(removing ? `Took your vote off ${name}.` : `Voted for ${name}.`, "ok");
   } catch (e) { msg(e.message, "err"); }
@@ -158,6 +196,7 @@ Twitch.ext.onAuthorized((a) => {
   const first = !auth;
   auth = a;
   if (first) refresh();
+  loadName();  // runs again after the viewer shares their identity (Twitch calls this again)
   if (Twitch.ext.viewer.role === "broadcaster") {
     $("chanid").hidden = false;
     $("chanid").textContent = `Your channel ID (for the wheel page): ${a.channelId}`;

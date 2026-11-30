@@ -75,6 +75,8 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS state (channel TEXT PRIMARY KEY, games TEXT NOT NULL DEFAULT '[]', open INTEGER NOT NULL DEFAULT 0, ends_at INTEGER NOT NULL DEFAULT 0, round INTEGER NOT NULL DEFAULT 1, max_votes INTEGER NOT NULL DEFAULT 1)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS votes (channel TEXT NOT NULL, round INTEGER NOT NULL, user TEXT NOT NULL, game TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (channel, round, user, game))"),
   ]);
+  // the voter's Twitch name, when they shared it (added after the first release)
+  try { await env.DB.prepare("ALTER TABLE votes ADD COLUMN name TEXT").run(); } catch { /* already there */ }
   tablesReady = true;
 }
 async function getState(env, channel) {
@@ -114,8 +116,11 @@ async function viewer(request, env, path) {
   const claims = await verifyJwt((request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""), env);
   if (!claims?.channel_id) return fail("Not signed by Twitch", 401);
   const channel = claims.channel_id;
-  // user_id only when the viewer shared their identity; the opaque id is stable per account either way
-  const user = claims.user_id || claims.opaque_user_id;
+  // The opaque id is stable per account whether or not the viewer shared their identity, so
+  // sharing later doesn't split their votes. Their name is kept only once they've shared
+  // (user_id is then in the signed token); the name itself comes from the overlay.
+  const user = claims.opaque_user_id;
+  const nameOf = (body) => (claims.user_id ? String(body?.name || "").replace(/[^\p{L}\p{N}_ .-]/gu, "").trim().slice(0, 25) || null : null);
   const st = await getState(env, channel);
 
   if (path === "/viewer/state" && request.method === "GET") {
@@ -126,7 +131,8 @@ async function viewer(request, env, path) {
   if (path === "/viewer/vote" && request.method === "POST") {
     if (!String(claims.opaque_user_id || "").startsWith("U")) return fail("Log in to Twitch to vote.", 403);
     if (!isOpen(st)) return fail("Voting is closed.", 409);
-    const { game } = await request.json().catch(() => ({}));
+    const body = await request.json().catch(() => ({}));
+    const game = body.game, name = nameOf(body);
     if (!st.games.some((g) => g.name === game)) return fail("That game isn't on the list.", 400);
     const mine = await myVotes(env, channel, st.round, user);
     if (mine.includes(game)) {
@@ -135,14 +141,20 @@ async function viewer(request, env, path) {
       // one vote: moving it is the natural thing, so replace instead of refusing
       await env.DB.batch([
         env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ?").bind(channel, st.round, user),
-        env.DB.prepare("INSERT INTO votes (channel, round, user, game, at) VALUES (?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now()),
+        env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name) VALUES (?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name),
       ]);
     } else if (mine.length >= st.maxVotes) {
       return fail(`You've used all ${st.maxVotes} votes. Tap one of yours to take it back first.`, 409);
     } else {
-      await env.DB.prepare("INSERT INTO votes (channel, round, user, game, at) VALUES (?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now()).run();
+      await env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name) VALUES (?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name).run();
     }
     return json({ myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
+  }
+  // The viewer shared their identity after voting: put their name on the votes they have
+  if (path === "/viewer/name" && request.method === "POST") {
+    const name = nameOf(await request.json().catch(() => ({})));
+    if (name) await env.DB.prepare("UPDATE votes SET name = ? WHERE channel = ? AND round = ? AND user = ?").bind(name, channel, st.round, user).run();
+    return json({ ok: !!name });
   }
   return fail("Not found", 404);
 }
@@ -172,7 +184,7 @@ async function admin(request, env, path, url) {
     return json({ state: st });
   }
   if (path === "/admin/ballots" && request.method === "GET") {
-    const { results } = await env.DB.prepare("SELECT user, game FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
+    const { results } = await env.DB.prepare("SELECT user, game, name FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
     return json({ round: st.round, open: isOpen(st), ballots: results });
   }
   return fail("Not found", 404);
@@ -188,12 +200,12 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 3 });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 4 });
       // settings check, safe to open in a browser: says what is wrong, never shows a value
       if (url.pathname === "/check") {
         const s = String(env.EXT_SECRET || "").trim();
         return json({
-          version: 3,
+          version: 4,
           database: !!env.DB,
           clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
           secret: secretProblem(env) || `looks right (${s.length} characters)`,

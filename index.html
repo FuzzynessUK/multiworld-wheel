@@ -193,6 +193,8 @@ details[open] { display: grid; gap: 8px; }
 @media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
 .extgrid label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
 .extgrid input { min-width: 0; }
+.vote .voters { grid-column: 1 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.vote .voters:empty { display: none; }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
 .winner small { opacity: 0.75; font-size: 12px; }
@@ -832,7 +834,18 @@ function renderVotes() {
     const li = document.createElement("li");
     li.className = "vote" + (t.count === top ? " lead" : "");
     li.style.setProperty("--c", `var(${VOTE_COLORS[i % VOTE_COLORS.length]})`);
-    li.innerHTML = `<span class="vname"></span><span class="vcount"></span><span class="vtools"><button type="button">+</button><button type="button">×</button></span><div class="track"><div class="fill"></div></div>`;
+    li.innerHTML = `<span class="vname"></span><span class="vcount"></span><span class="vtools"><button type="button">+</button><button type="button">×</button></span><div class="track"><div class="fill"></div></div><div class="voters"></div>`;
+    // who voted: chat names, extension viewers who shared their name, the rest counted
+    const named = [], seen = new Set(); let anon = 0;
+    for (const b of Object.values(vote.ballots)) {
+      if (b.key !== t.key) continue;
+      if (b.anon || !b.user) { anon++; continue; }
+      if (!seen.has(b.user.toLowerCase())) { seen.add(b.user.toLowerCase()); named.push(b.user); }
+    }
+    const parts = [];
+    if (named.length) parts.push(named.slice(0, 8).join(", ") + (named.length > 8 ? ` +${named.length - 8} more` : ""));
+    if (anon) parts.push(`${anon} anonymous`);
+    li.querySelector(".voters").textContent = parts.join(" · ");
     li.querySelector(".vname").textContent = t.name;
     li.querySelector(".vcount").textContent = t.count;
     li.querySelector(".fill").style.width = (voters ? (t.count / voters) * 100 : 0) + "%";
@@ -959,10 +972,12 @@ async function extPull() {
     for (const v of b.ballots) {
       const match = libraryMatch(v.game);
       const key = match ? "lib:" + match.id : "txt:" + norm(v.game);
-      vote.ballots[`ext:${v.user}:${key}`] = { key, name: match ? match.name : v.game, user: "extension" };
+      // v.name is the viewer's Twitch name when they chose to share it with the extension
+      vote.ballots[`ext:${v.user}:${key}`] = { key, name: match ? match.name : v.game, user: v.name || "", anon: !v.name };
     }
     saveVotes();
-    if (b.ballots.length !== before) { $("feed").textContent = `${b.ballots.length} vote${b.ballots.length === 1 ? "" : "s"} from the extension`; renderVotes(); }
+    if (b.ballots.length !== before) $("feed").textContent = `${b.ballots.length} vote${b.ballots.length === 1 ? "" : "s"} from the extension`;
+    renderVotes();  // also picks up names added after a viewer shares them
     extConn(`${b.ballots.length} extension vote${b.ballots.length === 1 ? "" : "s"}`, "on");
   } catch (e) { extConn(e.message, "err"); }
   extPulling = false;
