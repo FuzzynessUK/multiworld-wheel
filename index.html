@@ -306,17 +306,6 @@ details[open] { display: grid; gap: 8px; }
         <button class="btn twitch" id="connect" type="button">Connect chat</button>
       </div>
     </details>
-    <details class="extbox" id="ytbox">
-      <summary>YouTube chat <span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span></summary>
-      <div class="extgrid yt">
-        <label>Channel or stream link <input type="text" id="ytsource" placeholder="@yourchannel or a youtube.com/live/… link" autocomplete="off"></label>
-        <label>Google API key <input type="password" id="ytkey" autocomplete="off"></label>
-      </div>
-      <div class="chatrow">
-        <button class="btn ghost" id="ytconnect" type="button">Connect YouTube chat</button>
-        <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
-      </div>
-    </details>
     <details class="extbox" id="extbox">
       <summary>Twitch extension <span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span></summary>
       <div class="extgrid">
@@ -330,6 +319,17 @@ details[open] { display: grid; gap: 8px; }
         <label class="note">Games shown
           <select id="extgames"><option value="on">Switched-on games</option><option value="all">Whole library</option></select></label>
         <button class="btn ghost" id="extsave" type="button">Save and test</button>
+      </div>
+    </details>
+    <details class="extbox" id="ytbox">
+      <summary>YouTube chat <span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span></summary>
+      <div class="extgrid yt">
+        <label>Channel or stream link <input type="text" id="ytsource" placeholder="@yourchannel or a youtube.com/live/… link" autocomplete="off"></label>
+        <label>Google API key <input type="password" id="ytkey" autocomplete="off"></label>
+      </div>
+      <div class="chatrow">
+        <button class="btn ghost" id="ytconnect" type="button">Connect YouTube chat</button>
+        <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
       </div>
     </details>
     <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
