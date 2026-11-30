@@ -100,6 +100,8 @@ function render() {
   $("sub").textContent = subtitle();
   $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
   $("search").hidden = state.games.length < 8;
+  // the channel ID note is only for setting up; once the list loads the broadcaster doesn't need it
+  if (embedded) $("chanid").hidden = true;
   renderCats();
 
   const q = $("search").value.trim().toLowerCase();

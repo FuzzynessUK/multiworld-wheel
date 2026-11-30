@@ -34,7 +34,7 @@ h1 { margin: 0; font-size: 16px; font-weight: 700; }
 .cats button { font: 600 12px inherit; font-family: inherit; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
 .cats button[aria-selected=true] { color: #14182a; background: var(--c, var(--ink)); border-color: var(--c, var(--ink)); }
 .empty { color: var(--muted); padding: 8px 4px; font-size: 13px; }
-.games { list-style: none; margin: 0; padding: 4px 10px 6px; display: grid; gap: 5px; overflow-y: auto; min-height: 0; }
+.games { list-style: none; margin: 0; padding: 4px 10px 6px; display: grid; gap: 5px; align-content: start; overflow-y: auto; min-height: 0; }
 .game { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px;
   text-align: left; padding: 8px 10px; border-radius: 9px; cursor: pointer; font: inherit; color: var(--ink);
   background: var(--row); border: 2px solid transparent; }
@@ -56,7 +56,23 @@ button:focus-visible { outline: 2px solid var(--twitch); outline-offset: 2px; }
 body.embedded { background: var(--panel); }
 body.embedded .pill, body.embedded .close { display: none !important; }
 body.embedded .panel { position: static; width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-body.embedded .panel header { grid-template-columns: minmax(0, 1fr) auto; }
+body.embedded .panel header { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 10px 4px; gap: 6px; }
+/* small boxes: tighter type, one-line scrolling tabs, the list takes all the room left */
+body.embedded { font-size: 13px; }
+body.embedded h1 { font-size: 14px; line-height: 1.2; }
+body.embedded .sub { font-size: 11px; margin-top: 1px; }
+body.embedded .timer { font-size: 13px; }
+body.embedded .tools { gap: 4px; padding: 0 8px 4px; }
+body.embedded .tools input { padding: 4px 8px; font-size: 12px; }
+body.embedded .cats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+body.embedded .cats::-webkit-scrollbar { display: none; }
+body.embedded .cats button { flex: none; padding: 2px 8px; font-size: 11px; }
+body.embedded .games { flex: 1 1 auto; padding: 2px 8px 4px; gap: 3px; }
+body.embedded .game { padding: 5px 8px; border-width: 1px; }
+body.embedded .game .cat { font-size: 10px; }
+body.embedded .msg { padding: 4px 10px 6px; font-size: 11px; }
+body.embedded .msg:empty { display: none; }
+body.embedded .chanid { padding: 0 10px 6px; font-size: 10px; }
 
 .config { padding: 20px; background: #18181b; min-height: 100%; overflow: auto; }
 .config h1 { font-size: 18px; margin-bottom: 8px; }
