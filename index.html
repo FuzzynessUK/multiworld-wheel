@@ -191,6 +191,8 @@ details[open] { display: grid; gap: 8px; }
 .extbox[open] { gap: 8px; }
 .extgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 @media (max-width: 560px) { .extgrid { grid-template-columns: minmax(0, 1fr); } }
+.extgrid.yt { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (max-width: 560px) { .extgrid.yt { grid-template-columns: minmax(0, 1fr); } }
 .extgrid label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
 .extgrid input { min-width: 0; }
 .vote .voters { grid-column: 1 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -296,7 +298,18 @@ details[open] { display: grid; gap: 8px; }
       <button class="btn twitch" id="connect">Connect chat</button>
       <span class="conn" id="conn"><i class="dot"></i><span>Not connected</span></span>
     </div>
-    <div class="howto">Chat votes with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
+    <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
+    <details class="extbox" id="ytbox">
+      <summary>YouTube chat <span class="conn" id="ytconn"><i class="dot"></i><span>Not connected</span></span></summary>
+      <div class="extgrid yt">
+        <label>Channel or stream link <input type="text" id="ytsource" placeholder="@yourchannel or a youtube.com/live/… link" autocomplete="off"></label>
+        <label>Google API key <input type="password" id="ytkey" autocomplete="off"></label>
+      </div>
+      <div class="chatrow">
+        <button class="btn ghost" id="ytconnect" type="button">Connect YouTube chat</button>
+        <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
+      </div>
+    </details>
     <details class="extbox" id="extbox">
       <summary>Twitch extension <span class="conn" id="extconn"><i class="dot"></i><span>Not set up</span></span></summary>
       <div class="extgrid">
@@ -883,6 +896,7 @@ $("votestart").onclick = () => {
   const mins = Math.max(0, Math.min(120, parseFloat($("minutes").value) || 0));
   vote.open = true; vote.winner = null;
   vote.endsAt = mins > 0 ? Date.now() + mins * 60000 : 0;
+  vote.openedAt = Date.now();  // YouTube chat: messages from before this don't count
   dropExtBallots();
   saveVotes(); renderVotes(); tickTimer();
   $("feed").textContent = mins > 0 ? `Voting open for ${mins} minute${mins === 1 ? "" : "s"}.` : "Voting open until you end it.";
@@ -890,9 +904,14 @@ $("votestart").onclick = () => {
   extPush({ open: true, endsAt: vote.endsAt, newRound: true });
 };
 $("votestop").onclick = () => endVoting("early");
+let ending = false;
 async function endVoting(why) {
-  if (!vote.open) return;
+  if (!vote.open || ending) return;
+  ending = true;
+  // YouTube chat is read every few seconds: catch the last messages before closing
+  if (ytChat) { try { await ytFetchOnce(); } catch { /* counted what we had */ } }
   vote.open = false; saveVotes(); tickTimer();
+  ending = false;
   if (extReady()) { await extPull(); extPush({ open: false }); }  // last votes in, then close the overlay
   const list = tally();
   if (!list.length) { vote.winner = null; $("feed").textContent = "Voting closed with no votes."; renderVotes(); return; }
@@ -1000,6 +1019,126 @@ $("extsave").onclick = async () => {
 $("extmax").onchange = () => { ext.maxVotes = Number($("extmax").value); lsSet("mw-ext", ext); extPush(); };
 $("extgames").onchange = () => { ext.games = $("extgames").value; lsSet("mw-ext", ext); extPush(); };
 fillExtForm();
+
+// ---------- YouTube chat ----------
+// Reads the live stream's chat through the YouTube Data API with the streamer's own API key
+// (lock it to this site in Google Cloud). Every read uses daily quota, so chat is only read
+// while voting is open, no more often than every 8 seconds.
+let yt = Object.assign({ key: "", source: "" }, lsGet("mw-yt", {}));
+let ytChat = null;   // { chatId, page, timer }
+function ytConn(text, state) {
+  const el = $("ytconn"); el.className = "conn" + (state ? " " + state : "");
+  el.querySelector("span").textContent = text;
+  $("ytconnect").textContent = ytChat ? "Disconnect" : "Connect YouTube chat";
+}
+function ytErrorText(reason, message) {
+  return ({
+    quotaExceeded: "Today's YouTube quota is used up. It resets at midnight Pacific time.",
+    dailyLimitExceeded: "Today's YouTube quota is used up. It resets at midnight Pacific time.",
+    keyInvalid: "Google didn't accept the API key.",
+    accessNotConfigured: "Turn on YouTube Data API v3 for this key in Google Cloud.",
+    ipRefererBlocked: "The API key is locked to a different website.",
+    liveChatEnded: "The stream's chat has ended.",
+    liveChatNotFound: "That stream has no live chat.",
+    liveChatDisabled: "Live chat is turned off on that stream.",
+  })[reason] || message || "YouTube didn't answer.";
+}
+async function ytApi(path, params) {
+  const u = new URL("https://www.googleapis.com/youtube/v3/" + path);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  u.searchParams.set("key", yt.key);
+  let r;
+  try { r = await fetch(u); } catch { throw new Error(window.claude ? "claude.ai pages can't reach YouTube; use the GitHub page." : "Couldn't reach YouTube."); }
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const reason = b.error?.errors?.[0]?.reason || "";
+    throw Object.assign(new Error(ytErrorText(reason, b.error?.message)), { reason });
+  }
+  return b;
+}
+// "@handle", a channel link, a watch/live/youtu.be link, or a bare video id
+function ytParse(s) {
+  s = s.trim();
+  let m;
+  if ((m = s.match(/(?:youtu\.be\/|[?&]v=|\/live\/|\/shorts\/)([\w-]{11})/))) return { video: m[1] };
+  if ((m = s.match(/\/channel\/(UC[\w-]{22})/)) || (m = s.match(/^(UC[\w-]{22})$/))) return { channel: m[1] };
+  if ((m = s.match(/@([\w.-]+)/))) return { handle: "@" + m[1] };
+  if (/^[\w-]{11}$/.test(s)) return { video: s };
+  if (/^[\w.-]+$/.test(s)) return { handle: "@" + s };
+  return {};
+}
+async function ytFindChat() {
+  const src = ytParse(yt.source);
+  let videoId = src.video;
+  if (!videoId) {
+    let channelId = src.channel;
+    if (!channelId && src.handle) {
+      const c = await ytApi("channels", { part: "id", forHandle: src.handle });
+      channelId = c.items?.[0]?.id;
+      if (!channelId) throw new Error(`No YouTube channel called ${src.handle}.`);
+    }
+    if (!channelId) throw new Error("Type your channel (@name) or paste your stream's link.");
+    const s = await ytApi("search", { part: "id", channelId, eventType: "live", type: "video", maxResults: "1" });
+    videoId = s.items?.[0]?.id?.videoId;
+    if (!videoId) throw new Error("That channel isn't live right now. Go live first, or paste the stream's link.");
+  }
+  const v = await ytApi("videos", { part: "liveStreamingDetails,snippet", id: videoId });
+  const chatId = v.items?.[0]?.liveStreamingDetails?.activeLiveChatId;
+  if (!chatId) throw new Error("That video has no live chat running.");
+  return { chatId, title: v.items[0].snippet?.title || "your stream" };
+}
+// One read of new chat messages; returns how long YouTube asks us to wait
+async function ytFetchOnce() {
+  const b = await ytApi("liveChat/messages", {
+    liveChatId: ytChat.chatId, part: "snippet,authorDetails", maxResults: "200",
+    ...(ytChat.page ? { pageToken: ytChat.page } : {}),
+  });
+  ytChat.page = b.nextPageToken || ytChat.page;
+  for (const m of b.items || []) {
+    if (Date.parse(m.snippet?.publishedAt || 0) < (vote.openedAt || 0)) continue;
+    const cmd = (m.snippet?.displayMessage || "").trim().match(/^!votegame\s+(.+)$/i);
+    if (!cmd) continue;
+    const who = m.authorDetails?.displayName || "YouTube viewer";
+    castVote("yt:" + (m.authorDetails?.channelId || who), who.replace(/^@/, ""), cmd[1]);
+  }
+  return b.pollingIntervalMillis || 0;
+}
+const YT_FATAL = ["quotaExceeded", "dailyLimitExceeded", "keyInvalid", "accessNotConfigured", "ipRefererBlocked", "liveChatEnded", "liveChatNotFound", "liveChatDisabled"];
+async function ytLoop() {
+  if (!ytChat) return;
+  if (!vote.open || ending) { ytChat.timer = setTimeout(ytLoop, 2000); return; }   // idle: no quota used
+  try {
+    const wait = await ytFetchOnce();
+    ytConn("Reading YouTube chat", "on");
+    ytChat.timer = setTimeout(ytLoop, Math.max(8000, wait));
+  } catch (e) {
+    ytConn(e.message, "err");
+    if (YT_FATAL.includes(e.reason)) ytStop(e.message);
+    else ytChat.timer = setTimeout(ytLoop, 15000);
+  }
+}
+function ytStop(reason) {
+  if (ytChat) clearTimeout(ytChat.timer);
+  ytChat = null;
+  ytConn(reason || "Not connected", reason ? "err" : "");
+}
+$("ytconnect").onclick = async () => {
+  if (ytChat) { ytStop(); return; }
+  yt.source = $("ytsource").value.trim(); yt.key = $("ytkey").value.trim();
+  lsSet("mw-yt", yt);
+  if (!yt.source || !yt.key) { ytConn("Fill in both boxes", "err"); return; }
+  ytConn("Finding your live chat…");
+  $("ytconnect").disabled = true;
+  try {
+    const found = await ytFindChat();
+    ytChat = { chatId: found.chatId, page: null, timer: null };
+    ytConn(`Connected to ${found.title}`, "on");
+    ytLoop();
+  } catch (e) { ytConn(e.message, "err"); }
+  $("ytconnect").disabled = false;
+  ytConn($("ytconn").querySelector("span").textContent, $("ytconn").classList.contains("err") ? "err" : ytChat ? "on" : "");
+};
+$("ytsource").value = yt.source; $("ytkey").value = yt.key;
 $("libonly").onchange =() => { vote.libOnly = $("libonly").checked; saveVotes(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
