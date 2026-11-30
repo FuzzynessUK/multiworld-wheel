@@ -149,8 +149,9 @@ details[open] { display: grid; gap: 8px; }
   border-radius: 999px; border: 1px solid var(--line); background: var(--field); color: var(--muted);
   font: 600 11px var(--font-body); cursor: pointer; min-width: 58px; }
 .switch .knob { width: 18px; height: 18px; border-radius: 50%; background: var(--off); }
-.switch[aria-checked=true] { background: var(--good); border-color: var(--good); color: #fff; flex-direction: row-reverse; padding: 0 3px 0 8px; }
-.switch[aria-checked=true] .knob { background: #fff; }
+.switch[aria-checked=false] { opacity: 0.6; }
+.switch[aria-checked=true] { color: var(--ink); flex-direction: row-reverse; padding: 0 3px 0 8px; }
+.switch[aria-checked=true] .knob { background: var(--good); }
 .game:hover { background: var(--field); }
 .game .gname { overflow-wrap: anywhere; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
