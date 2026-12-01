@@ -382,7 +382,7 @@ const CATS = [
 ];
 const ALL_CATS = [...CATS, { id: "off", name: "Not this time", key: "–" }];
 const VOTE_COLORS = ["--accent", "--fun", "--short", "--meme", "--long", "--twitch"];
-const MIN_TOTAL = 3, MAX_TOTAL = 6;
+const MIN_TOTAL = 1;
 const $ = (id) => document.getElementById(id);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -655,7 +655,7 @@ function renderCounts() {
     minus.setAttribute("aria-label", `Fewer ${c.name} games`);
     plus.setAttribute("aria-label", `More ${c.name} games`);
     minus.disabled = spinning || counts[c.id] === 0;
-    plus.disabled = spinning || total() >= MAX_TOTAL || counts[c.id] >= avail;
+    plus.disabled = spinning || counts[c.id] >= avail;
     minus.onclick = () => { counts[c.id]--; lsSet("mw-counts", counts); renderAll(); };
     plus.onclick = () => { counts[c.id]++; lsSet("mw-counts", counts); renderAll(); };
     box.appendChild(el);
@@ -663,7 +663,7 @@ function renderCounts() {
   const t = total(), el = $("total");
   const lacking = CATS.find(c => counts[c.id] > poolFor(c.id).length);
   el.textContent = lacking ? `Not enough ${lacking.name} games in the library`
-    : t < MIN_TOTAL ? `${t} games · pick at least ${MIN_TOTAL}` : `${t} of ${MAX_TOTAL} games`;
+    : t < MIN_TOTAL ? `Pick at least 1 game` : `${t} game${t === 1 ? "" : "s"}`;
   el.classList.toggle("bad", t < MIN_TOTAL || !!lacking);
   $("spin").disabled = spinning || t < MIN_TOTAL || !!lacking;
 }
