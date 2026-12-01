@@ -190,6 +190,13 @@ $("anon").onchange = () => {
   } else syncName();
   render();
 };
+// Typing a suggestion switches "Vote anonymously" off, whatever it was: suggestions always
+// show who made them, so the box is unticked the moment the first letter goes in
+$("suggestname").addEventListener("input", () => {
+  if (!$("suggestname").value.trim() || !wantAnon) return;
+  $("anon").checked = false;
+  $("anon").onchange();
+});
 
 // "Your votes" at the top of the box: each picked game with an x that takes the vote back
 function renderMine() {
