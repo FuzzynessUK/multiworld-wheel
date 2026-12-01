@@ -87,7 +87,7 @@ const BLOCK_WORDS = new Set([
 const BLOCK_PARTS = ["fuck", "nigg", "faggot", "motherf", "rapist", "pedophil", "paedophil", "killyourself", "hitler"];
 function blockedText(text, extra = []) {
   const leet = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "i", "+": "t" };
-  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
   s = s.replace(/[0134578@$!|+]/g, (c) => leet[c] || c).replace(/\*/g, "u");
   const words = s.split(/[^a-z]+/).filter(Boolean);
   // single letters with gaps, "f u c k", count as one word
@@ -261,7 +261,7 @@ async function admin(request, env, path, url) {
     const { results } = await env.DB.prepare("SELECT user, game, name FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
     return json({ round: st.round, open: isOpen(st), ballots: results });
   }
-  // The streamer removes a game's votes this round (the × on the wheel page), e.g. a joke suggestion
+  // The streamer removes a game's votes this round (the x on the wheel page), e.g. a joke suggestion
   if (path === "/admin/remove" && request.method === "POST") {
     const { game } = await request.json().catch(() => ({}));
     const key = normGame(game || "");

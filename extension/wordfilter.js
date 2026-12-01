@@ -21,7 +21,7 @@ const BLOCK_WORDS = new Set([
 const BLOCK_PARTS = ["fuck", "nigg", "faggot", "motherf", "rapist", "pedophil", "paedophil", "killyourself", "hitler"];
 function blockedText(text, extra = []) {
   const leet = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "i", "+": "t" };
-  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
   s = s.replace(/[0134578@$!|+]/g, (c) => leet[c] || c).replace(/\*/g, "u");
   const words = s.split(/[^a-z]+/).filter(Boolean);
   // single letters with gaps, "f u c k", count as one word
