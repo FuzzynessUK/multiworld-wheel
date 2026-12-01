@@ -22,11 +22,11 @@
     </header>
     <div class="tools">
       <label class="anon" id="anonrow" hidden><input type="checkbox" id="anon" checked> Vote anonymously <span id="anonnote"></span></label>
+      <form class="suggest" id="suggest" hidden><input type="text" id="suggestname" placeholder="Suggest another game" maxlength="60" autocomplete="off" aria-label="Suggest another game"><button type="submit">Vote</button></form>
       <input type="search" id="search" placeholder="Search games" aria-label="Search games" autocomplete="off">
       <div class="cats" id="cats" role="tablist" aria-label="Category"></div>
     </div>
     <ul class="games" id="games"></ul>
-    <form class="suggest" id="suggest" hidden><input type="text" id="suggestname" placeholder="Suggest another game" maxlength="60" autocomplete="off" aria-label="Suggest another game"><button type="submit">Vote</button></form>
     <p class="msg" id="msg" aria-live="polite"></p>
     <p class="chanid" id="chanid" hidden></p>
   </section>
