@@ -56,6 +56,14 @@ body.embedded .anon { font-size: 11px; }
 .suggest input::placeholder { color: var(--muted); }
 .suggest button { font: 600 12px inherit; font-family: inherit; color: #fff; background: var(--twitch); border: 0; border-radius: 8px; padding: 0 12px; cursor: pointer; }
 .suggest button:disabled { opacity: 0.5; cursor: default; }
+.mine { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 6px; }
+.mine .lbl { font-size: 11px; color: var(--muted); margin-right: 2px; }
+.mypick { display: inline-flex; align-items: center; max-width: 100%; background: rgba(255, 65, 72, 0.16); border: 1px solid var(--pick); border-radius: 999px; padding: 1px 2px 1px 9px; font-size: 12px; font-weight: 600; }
+.mypick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mypick button { flex: none; border: 0; background: none; color: var(--ink); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 6px; border-radius: 999px; }
+.mypick button:hover { color: var(--pick); }
+body.embedded .mine { padding: 0 8px 4px; }
+body.embedded .mypick { font-size: 11px; }
 .msg { margin: 0; padding: 6px 14px 12px; font-size: 12px; color: var(--muted); min-height: 1.2em; }
 .msg.ok { color: var(--good); } .msg.err { color: var(--pick); }
 .chanid { margin: 0; padding: 0 14px 12px; font-size: 11px; color: var(--muted); user-select: all; }

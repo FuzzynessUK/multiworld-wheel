@@ -108,6 +108,7 @@ function render() {
 
   $("sub").textContent = subtitle();
   renderAnon();
+  renderMine();
   $("suggest").hidden = !state.allowCustom || !open || !loggedIn();
   $("suggest").querySelector("button").disabled = busy;
   $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
@@ -189,6 +190,25 @@ $("anon").onchange = () => {
   } else syncName();
   render();
 };
+
+// "Your votes" at the top of the box: each picked game with an x that takes the vote back
+function renderMine() {
+  const box = $("mine"); box.textContent = "";
+  box.hidden = !myVotes.length || !isOpen();
+  if (box.hidden) return;
+  const lbl = document.createElement("span"); lbl.className = "lbl";
+  lbl.textContent = maxVotes() > 1 ? `Your votes (${myVotes.length}/${maxVotes()})` : "Your vote";
+  box.appendChild(lbl);
+  for (const g of myVotes) {
+    const chip = document.createElement("span"); chip.className = "mypick";
+    const name = document.createElement("span"); name.textContent = g; chip.appendChild(name);
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "×";
+    x.title = `Remove your vote for ${g}`; x.setAttribute("aria-label", `Remove your vote for ${g}`);
+    x.disabled = busy;
+    x.onclick = () => vote(g);   // voting for one of your own games takes it back
+    chip.appendChild(x); box.appendChild(chip);
+  }
+}
 
 // showName: a suggestion always carries the viewer's name (the server refuses it otherwise)
 async function vote(name, showName = false) {
