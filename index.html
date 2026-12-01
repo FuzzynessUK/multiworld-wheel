@@ -971,7 +971,7 @@ function renderVotes() {
       for (const [u, b] of Object.entries(vote.ballots)) if (b.key === t.key) delete vote.ballots[u];
       saveVotes(); renderVotes();
       // take it off the extension too, or the next pull brings it back (and viewers stop seeing a suggestion)
-      if (fromExt && extReady()) extCall("/admin/remove", { method: "POST", body: JSON.stringify({ game: t.name }) }).catch(e => extConn(e.message, "err"));
+      if (fromExt && extOn()) extCall("/admin/remove", { method: "POST", body: JSON.stringify({ game: t.name }) }).catch(e => extConn(e.message, "err"));
     };
     ul.appendChild(li);
   });
@@ -1018,7 +1018,7 @@ async function endVoting(why) {
   if (ytChat) { try { await ytFetchOnce(); } catch { /* counted what we had */ } }
   vote.open = false; saveVotes(); tickTimer();
   ending = false;
-  if (extReady()) { await extPull(); extPush({ open: false }); }  // last votes in, then close the overlay
+  if (extOn()) { await extPull(); extPush({ open: false }); }  // last votes in, then close the overlay
   const list = tally();
   if (!list.length) { vote.winner = null; $("feed").textContent = "Voting closed with no votes."; renderVotes(); return; }
   const top = list.filter(t => t.count === list[0].count);
@@ -1059,10 +1059,15 @@ $("votespin").onclick = () => {
 // so a viewer with several votes counts once per game.
 let ext = Object.assign({ server: "", channel: "", key: "", maxVotes: 1, games: "on" }, lsGet("mw-ext", {}));
 const extReady = () => !!(ext.server && ext.channel && ext.key);
+// Connected: this page sends the list and voting state to the extension and pulls its votes.
+// Disconnect stops both until Connect is pressed again (the settings stay saved).
+let extActive = false;
+const extOn = () => extReady() && extActive;
 function extConn(text, state) {
   const el = $("extconn"); el.className = "conn" + (state ? " " + state : "");
   el.title = text;
   el.querySelector("span").textContent = state === "on" ? "Connected" : text;
+  $("extsave").textContent = extActive ? "Disconnect" : "Connect";
 }
 async function extCall(path, init = {}) {
   const url = ext.server.replace(/\/+$/, "") + path + "?channel=" + encodeURIComponent(ext.channel);
@@ -1077,7 +1082,7 @@ function extGameList() {
   return sortedGames().filter(g => g.category && (ext.games === "all" || g.enabled)).map(g => ({ name: g.name, cat: g.category[0] }));
 }
 async function extPush(extra = {}) {
-  if (!extReady()) return;
+  if (!extOn()) return;
   if (!extGameList().length) {
     extConn(ext.games === "all" ? "No games to send: give your library games a category" : "No games to send: switch some games on (or show the whole library)", "err");
     $("feed").textContent = "The Twitch extension has no games to show. Add games to the library on this page, give them a category and switch them on.";
@@ -1089,7 +1094,7 @@ async function extPush(extra = {}) {
 }
 let extPulling = false;
 async function extPull() {
-  if (!extReady() || extPulling) return;
+  if (!extOn() || extPulling) return;
   extPulling = true;
   try {
     const b = await extCall("/admin/ballots");
@@ -1114,13 +1119,15 @@ setInterval(() => { if (vote.open) extPull(); }, 3000);
 function fillExtForm() {
   $("extserver").value = ext.server; $("extchannel").value = ext.channel; $("extkey").value = ext.key;
   $("extmax").value = String(ext.maxVotes); $("extgames").value = ext.games;
-  if (extReady()) extConn("Saved"); else extConn("Not set up");
+  if (extReady()) extConn("Not connected"); else extConn("Not set up");
 }
 $("extsave").onclick = async () => {
+  if (extActive) { extActive = false; extConn("Not connected"); return; }
   ext.server = $("extserver").value.trim(); ext.channel = $("extchannel").value.trim(); ext.key = $("extkey").value;
   lsSet("mw-ext", ext);
   if (!extReady()) { extConn("Fill in all three boxes", "err"); return; }
-  extConn("Testing…");
+  extActive = true;
+  extConn("Connecting…");
   await extPush();
 };
 $("extmax").onchange = () => { ext.maxVotes = Number($("extmax").value); lsSet("mw-ext", ext); extPush(); };
@@ -1388,6 +1395,7 @@ document.querySelectorAll(".autotick").forEach(b => {
   });
 });
 async function extCheck() {
+  extActive = true;
   try {
     const b = await extCall("/admin/ballots");
     extConn(`Connected · ${b.open ? "voting open" : "voting closed"}`, "on");
