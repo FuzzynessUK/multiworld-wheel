@@ -169,8 +169,9 @@ async function loadName() {
 // "Vote anonymously" tick box. Ticked (the default): votes go without a name. Unticked: the
 // first time, Twitch asks the viewer to share their identity; then the name goes with every
 // vote, including ones already made. Ticking it again takes the name off them.
-let wantAnon = true;
-try { wantAnon = localStorage.getItem("mw-anon") !== "0"; } catch { /* stays anonymous */ }
+// Named by default: anonymous only for a viewer who ticked the box themselves
+let wantAnon = false;
+try { wantAnon = localStorage.getItem("mw-anon") === "1"; } catch { /* stays named */ }
 const anonymous = () => wantAnon || !shared() || !myName;
 function syncName() {
   if (!myVotes.length) return;
@@ -178,8 +179,8 @@ function syncName() {
 }
 function renderAnon() {
   $("anonrow").hidden = !loggedIn() || !isOpen();
-  $("anon").checked = anonymous();
-  $("anonnote").textContent = anonymous() ? "" : `(as ${myName})`;
+  $("anon").checked = wantAnon;
+  $("anonnote").textContent = wantAnon ? "" : myName ? `(voting as ${myName})` : shared() ? "" : "(Twitch asks to share your name when you vote)";
 }
 $("anon").onchange = () => {
   wantAnon = $("anon").checked;
@@ -220,6 +221,9 @@ function renderMine() {
 // showName: a suggestion always carries the viewer's name (the server refuses it otherwise)
 async function vote(name, showName = false) {
   if (busy) return;
+  // named by default: the first vote of a viewer who hasn't shared their name opens Twitch's
+  // sharing box (it has to come from a tap); the vote still counts, and gets the name once allowed
+  if (!wantAnon && !shared()) { try { Twitch.ext.actions.requestIdShare(); } catch { /* counted without a name */ } }
   const removing = myVotes.includes(name);
   busy = true; msg(removing ? "Taking your vote back…" : "Sending your vote…"); render();
   try {
