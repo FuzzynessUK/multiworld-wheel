@@ -72,7 +72,7 @@ function subtitle() {
   if (!loggedIn()) return "Log in to Twitch to vote.";
   const n = maxVotes(), left = n - myVotes.length;
   if (n === 1) return myVotes.length ? "Tap another game to move your vote." : "Pick one game.";
-  return left > 0 ? `${left} of ${n} votes left. Tap one of yours to take it back.` : `All ${n} votes used. Tap one of yours to take it back.`;
+  return left > 0 ? `${left} of ${n} votes left. Tap one of yours to take it back.` : `All ${n} votes used. Another pick replaces your oldest.`;
 }
 
 function renderCats() {
@@ -117,7 +117,6 @@ function render() {
   renderCats();
 
   const q = $("search").value.trim().toLowerCase();
-  const full = myVotes.length >= maxVotes() && maxVotes() > 1;
   const list = allGames().filter(g => (catFilter === "all" || g.cat === catFilter) && (!q || g.name.toLowerCase().includes(q)));
   const ul = $("games"); ul.textContent = "";
   if (!list.length) {
@@ -137,7 +136,7 @@ function render() {
     b.querySelector(".cat").textContent = (cat ? cat.name : "") + (mine ? (cat ? " · " : "") + "your vote" : "");
     b.querySelector(".count").textContent = counts[g.name] ? String(counts[g.name]) : "";
     b.setAttribute("aria-pressed", String(mine));
-    b.disabled = !open || !loggedIn() || busy || (full && !mine);
+    b.disabled = !open || !loggedIn() || busy;  // a full ballot still takes picks: the oldest makes way
     b.onclick = () => vote(g.name);
     li.appendChild(b); ul.appendChild(li);
   }

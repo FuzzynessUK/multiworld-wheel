@@ -209,16 +209,13 @@ async function viewer(request, env, path) {
     const mine = await myVotes(env, channel, st.round, user);
     if (mine.includes(game)) {
       await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ? AND game = ?").bind(channel, st.round, user, game).run();
-    } else if (st.maxVotes === 1 && mine.length) {
-      // one vote: moving it is the natural thing, so replace instead of refusing
+    } else {
+      // all votes used: the new one replaces the viewer's oldest (mine is oldest first)
+      const drop = mine.slice(0, Math.max(0, mine.length - st.maxVotes + 1));
       await env.DB.batch([
-        env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ?").bind(channel, st.round, user),
+        ...drop.map((g) => env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ? AND game = ?").bind(channel, st.round, user, g)),
         env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name) VALUES (?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name),
       ]);
-    } else if (mine.length >= st.maxVotes) {
-      return fail(`You've used all ${st.maxVotes} votes. Tap one of yours to take it back first.`, 409);
-    } else {
-      await env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name) VALUES (?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name).run();
     }
     return json({ myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
   }
@@ -287,12 +284,12 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 6 });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 7 });
       // settings check, safe to open in a browser: says what is wrong, never shows a value
       if (url.pathname === "/check") {
         const s = String(env.EXT_SECRET || "").trim();
         return json({
-          version: 6,
+          version: 7,
           database: !!env.DB,
           clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
           secret: secretProblem(env) || `looks right (${s.length} characters)`,

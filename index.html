@@ -254,6 +254,8 @@ details[open] { display: grid; gap: 8px; }
         <span class="timer closed" id="timer">--:--</span>
         <div class="votectl">
           <label for="minutes">Minutes <input type="number" id="minutes" min="0" max="120" step="0.5" value="2"></label>
+          <label for="extmax" title="How many different games each viewer can vote for: chat and the Twitch extension">Votes each
+            <select id="extmax"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <button class="btn" id="votestart">Start voting</button>
           <button class="btn ghost" id="votestop" hidden>End now</button>
         </div>
@@ -333,8 +335,6 @@ details[open] { display: grid; gap: 8px; }
         <label>Streamer key <input type="password" id="extkey" autocomplete="off"></label>
       </div>
       <div class="chatrow">
-        <label class="note">Votes per viewer
-          <select id="extmax"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
         <label class="note">Games shown
           <select id="extgames"><option value="on">Switched-on games</option><option value="all">Whole library</option></select></label>
       </div>
@@ -347,7 +347,7 @@ details[open] { display: grid; gap: 8px; }
       </div>
       <span class="note">Read only while voting is open, to save your daily YouTube quota.</span>
     </details>
-    <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
+    <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (with more votes each than they have used, a new vote adds a game; after that it replaces their oldest), or from the Twitch extension's vote panel.</div>
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
     </div>
@@ -900,12 +900,19 @@ function castVote(userKey, userName, text) {
   const name = match ? match.name : (known ? known.name : text);
   // the same name in Twitch and YouTube chat is one person: their latest chat vote replaces the other
   const src = userKey.startsWith("yt:") ? "yt" : userKey.startsWith("tw:") ? "tw" : "you";
-  if (src !== "you") {
-    for (const [k, b] of Object.entries(vote.ballots)) {
-      if (k !== userKey && (k.startsWith("tw:") || k.startsWith("yt:")) && (b.user || "").toLowerCase() === userName.toLowerCase()) delete vote.ballots[k];
-    }
+  if (src === "you") {
+    vote.ballots[userKey] = { key, name, user: userName, src };
+  } else {
+    // A chatter gets "Votes each" votes on different games; one more replaces their oldest.
+    // Their votes are the ones from this account and from the same name on the other platform.
+    const max = Math.max(1, Number(ext.maxVotes) || 1), lower = userName.toLowerCase();
+    const mine = Object.entries(vote.ballots).filter(([k, b]) =>
+      (k.startsWith("tw:") || k.startsWith("yt:")) && (k.split("#")[0] === userKey || (b.user || "").toLowerCase() === lower));
+    if (mine.some(([, b]) => b.key === key)) { $("feed").textContent = `${userName} already voted for ${name}`; return; }
+    mine.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    while (mine.length >= max) delete vote.ballots[mine.shift()[0]];
+    vote.ballots[`${userKey}#${key}`] = { key, name, user: userName, src, at: Date.now() };
   }
-  vote.ballots[userKey] = { key, name, user: userName, src };
   saveVotes();
   $("feed").textContent = `${userName} voted for ${name}`;
   renderVotes();
@@ -946,7 +953,7 @@ function renderPlatforms() {
   for (const [k, b] of Object.entries(vote.ballots)) {
     const src = ballotSrc(k, b);
     if (src !== "yt" && src !== "tw") continue;
-    const id = b.user && !b.anon ? "name:" + b.user.toLowerCase() : k.split(":").slice(0, 2).join(":");
+    const id = b.user && !b.anon ? "name:" + b.user.toLowerCase() : (k.startsWith("ext:") ? k.split(":").slice(0, 2).join(":") : k.split("#")[0]);
     people[src].add(id);
   }
   const box = $("platforms"); box.textContent = "";
