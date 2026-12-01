@@ -191,12 +191,13 @@ $("anon").onchange = () => {
   render();
 };
 
-async function vote(name) {
+// showName: a suggestion always carries the viewer's name (the server refuses it otherwise)
+async function vote(name, showName = false) {
   if (busy) return;
   const removing = myVotes.includes(name);
   busy = true; msg(removing ? "Taking your vote back…" : "Sending your vote…"); render();
   try {
-    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name, name: anonymous() ? "" : myName }) });
+    const b = await call("/viewer/vote", { method: "POST", body: JSON.stringify({ game: name, name: (showName || !anonymous()) ? myName : "" }) });
     myVotes = b.myVotes || []; counts = b.tally || {};
     msg(removing ? `Took your vote off ${name}.` : `Voted for ${name}.`, "ok");
   } catch (e) { msg(e.message, "err"); }
@@ -212,8 +213,15 @@ $("suggest").addEventListener("submit", async (e) => {
   e.preventDefault();
   const typed = $("suggestname").value.trim();
   if (!typed) return;
+  // suggestions are never anonymous: the viewer has to have shared their name with the extension
+  if (!shared()) {
+    msg("Suggestions show your name. Allow it in Twitch's box, then press Vote again.");
+    try { Twitch.ext.actions.requestIdShare(); } catch { msg("Twitch didn't open the sharing box. Try again.", "err"); }
+    return;
+  }
+  if (!myName) { loadName(); msg("Getting your Twitch name… press Vote again in a moment."); return; }
   const before = myVotes.length;
-  await vote(typed);
+  await vote(typed, true);
   if (myVotes.length !== before || myVotes.some(n => n.toLowerCase() === typed.toLowerCase())) {
     $("suggestname").value = "";
     catFilter = "all"; render();

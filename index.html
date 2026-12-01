@@ -187,9 +187,12 @@ details[open] { display: grid; gap: 8px; }
 .vote .vtools { display: flex; gap: 2px; }
 .vote .vtools button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 6px; font-size: 12px; width: 26px; height: 24px; cursor: pointer; }
 .extbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-.extbox summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); flex-wrap: wrap; }
-.extbox summary .stitle { font-weight: 600; }
-.extbox summary .sright { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.extbox summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); }
+.extbox summary .stitle { font-weight: 600; white-space: nowrap; flex: none; }
+.extbox summary .sright { display: flex; align-items: center; gap: 10px; margin-left: auto; min-width: 0; }
+.extbox summary .sright > * { flex: none; }
+.extbox summary .conn { flex: 0 1 auto; min-width: 0; }
+.extbox summary .conn > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn.small { padding: 4px 14px; font-size: 12px; }
 .btn.small.ghost { padding: 3px 13px; }
 .autotick { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--muted); font: 500 12px var(--font-body); cursor: pointer; }
@@ -210,6 +213,8 @@ details[open] { display: grid; gap: 8px; }
 .vote .voter.anon { font-style: italic; }
 .vote .voter .src { width: 13px; height: 13px; flex: none; }
 .vote .voters:empty { display: none; }
+.blockedlabel { display: flex; align-items: center; gap: 8px; flex: 1; }
+.blockedlabel input { flex: 1; min-width: 0; }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
 .winner small { opacity: 0.75; font-size: 12px; }
@@ -337,6 +342,9 @@ details[open] { display: grid; gap: 8px; }
     <div class="howto">Twitch and YouTube chat vote with <code>!votegame Game Name</code> (one vote each; voting again changes it), or from the Twitch extension's vote panel.</div>
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
+    </div>
+    <div class="chatrow" id="blockedrow">
+      <label class="note blockedlabel">Extra blocked words <input type="text" id="blockedwords" placeholder="Comma separated, on top of the built-in filter" autocomplete="off"></label>
     </div>
     <div class="winner" id="winner" hidden><small id="winnerhow"></small><strong id="winnername"></strong></div>
     <div class="feed" id="feed" aria-live="polite"></div>
@@ -820,12 +828,55 @@ function libraryMatch(text) {
   }
   return null;
 }
+// WORDFILTER-START
+// Short words are matched as whole words only, so titles like "Assassin's Creed" or
+// "Cockatrice" pass; the longer, unambiguous ones are also caught inside other words.
+const BLOCK_WORDS = new Set([
+  "fuck", "fucks", "fucking", "fucked", "fucker", "fuk", "fck", "fuq", "motherfucker",
+  "shit", "shits", "shitty", "bullshit", "crap", "piss", "pissed",
+  "cunt", "cunts", "twat", "wank", "wanker", "bollocks", "bellend", "prick",
+  "ass", "arse", "asshole", "arsehole", "bitch", "bitches", "bastard", "dick", "dicks", "cock", "cocks",
+  "pussy", "tits", "titties", "boobs", "whore", "slut", "hoe", "thot",
+  "porn", "porno", "sex", "nude", "nudes", "hentai", "rule34", "onlyfans", "cum", "jizz", "dildo",
+  "rape", "raped", "rapist", "molest", "pedo", "paedo", "pedophile", "paedophile",
+  "nazi", "nazis", "hitler", "kkk", "heil",
+  "kys",
+  "nigger", "niggers", "nigga", "niggas", "nigg", "faggot", "faggots", "fag", "fags", "dyke", "tranny",
+  "retard", "retards", "retarded", "spaz", "spastic", "mong",
+  "chink", "gook", "spic", "kike", "wetback", "paki", "coon", "beaner", "raghead", "towelhead", "gypo", "pikey",
+]);
+const BLOCK_PARTS = ["fuck", "nigg", "faggot", "motherf", "rapist", "pedophil", "paedophil", "killyourself", "hitler"];
+function blockedText(text, extra = []) {
+  const leet = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "i", "+": "t" };
+  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  s = s.replace(/[0134578@$!|+]/g, (c) => leet[c] || c).replace(/\*/g, "u");
+  const words = s.split(/[^a-z]+/).filter(Boolean);
+  // single letters with gaps, "f u c k", count as one word
+  const runs = []; let run = "";
+  for (const w of words) { if (w.length === 1) run += w; else { if (run.length > 1) runs.push(run); run = ""; } }
+  if (run.length > 1) runs.push(run);
+  const squash = (w) => w.replace(/(.)\1+/g, "$1");   // "fuuuck" -> "fuck"
+  const mine = extra.map((w) => String(w).toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+  // also the words as typed, before the number swaps ("rule34" stays "rule34")
+  const typed = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const all = [...words, ...runs, ...typed];
+  for (const w of all) {
+    if (BLOCK_WORDS.has(w) || BLOCK_WORDS.has(squash(w)) || mine.includes(w)) return true;
+    if (BLOCK_PARTS.some((p) => w.includes(p) || squash(w).includes(p))) return true;
+  }
+  const spaced = " " + words.join(" ") + " ";
+  if (spaced.includes(" kill your self ") || spaced.includes(" kill yourself ")) return true;
+  return mine.some((p) => p.includes(" ") && spaced.includes(" " + p + " "));
+}
+// WORDFILTER-END
 function castVote(userKey, userName, text) {
   text = text.trim().replace(/\s+/g, " ").slice(0, 60);
   if (!text) return;
   if (!vote.open) { $("feed").textContent = `${userName} voted for ${text}, but voting is closed.`; return; }
   const match = libraryMatch(text);
   if (vote.libOnly && !match) { $("feed").textContent = `${userName}: "${text}" is not in the library.`; return; }
+  // typed-in games go through the word filter (library games never do)
+  if (!match && blockedText(text, blockedWords())) { $("feed").textContent = `A suggestion from ${userName} was blocked by the word filter.`; return; }
   const key = match ? "lib:" + match.id : "txt:" + norm(text);
   if (key === "txt:") return;
   // keep the first spelling chat used for a game that is not in the library
@@ -1010,7 +1061,8 @@ let ext = Object.assign({ server: "", channel: "", key: "", maxVotes: 1, games: 
 const extReady = () => !!(ext.server && ext.channel && ext.key);
 function extConn(text, state) {
   const el = $("extconn"); el.className = "conn" + (state ? " " + state : "");
-  el.querySelector("span").textContent = text;
+  el.title = text;
+  el.querySelector("span").textContent = state === "on" ? "Connected" : text;
 }
 async function extCall(path, init = {}) {
   const url = ext.server.replace(/\/+$/, "") + path + "?channel=" + encodeURIComponent(ext.channel);
@@ -1031,7 +1083,7 @@ async function extPush(extra = {}) {
     $("feed").textContent = "The Twitch extension has no games to show. Add games to the library on this page, give them a category and switch them on.";
   }
   try {
-    const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, allowCustom: !vote.libOnly, ...extra }) });
+    const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, allowCustom: !vote.libOnly, blockedWords: blockedWords(), ...extra }) });
     if (b.state.games.length) extConn(`${b.state.games.length} games · ${b.state.open ? "voting open" : "voting closed"}`, "on");
   } catch (e) { extConn(e.message, "err"); }
 }
@@ -1083,7 +1135,8 @@ let yt = Object.assign({ key: "", source: "" }, lsGet("mw-yt", {}));
 let ytChat = null;   // { chatId, page, timer }
 function ytConn(text, state) {
   const el = $("ytconn"); el.className = "conn" + (state ? " " + state : "");
-  el.querySelector("span").textContent = text;
+  el.title = text;
+  el.querySelector("span").textContent = state === "on" ? "Connected" : text;
   $("ytconnect").textContent = ytChat ? "Disconnect" : "Connect";
 }
 function ytErrorText(reason, message) {
@@ -1198,6 +1251,10 @@ $("ytsource").value = yt.source; $("ytkey").value = yt.key;
 document.querySelectorAll(".extbox summary button").forEach(b => b.addEventListener("click", e => e.preventDefault()));
 // unticked also lets extension viewers type in their own games
 $("libonly").onchange = () => { vote.libOnly = $("libonly").checked; saveVotes(); extPush(); };
+// The streamer's own blocked words, on top of the built-in list; sent to the extension's server too
+const blockedWords = () => ($("blockedwords").value || "").split(",").map(w => w.trim()).filter(Boolean);
+$("blockedwords").value = lsGet("mw-blocked", "");
+$("blockedwords").onchange = () => { lsSet("mw-blocked", $("blockedwords").value); extPush(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
   const b = $("clearvotes");
@@ -1222,7 +1279,8 @@ $("manualvote").addEventListener("submit", (e) => {
 let ws = null, wantConnected = false, retry = null;
 function setConn(text, state) {
   const el = $("conn"); el.className = "conn" + (state ? " " + state : "");
-  el.querySelector("span").textContent = text;
+  el.title = text;
+  el.querySelector("span").textContent = state === "on" ? "Connected" : text;
   $("connect").textContent = wantConnected ? "Disconnect" : "Connect";
 }
 function connectTwitch() {

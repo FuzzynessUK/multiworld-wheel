@@ -67,6 +67,47 @@ async function signJwt(claims, env) {
   return head + "." + body + "." + bytesToB64url(sig);
 }
 
+// WORDFILTER-START
+// Short words are matched as whole words only, so titles like "Assassin's Creed" or
+// "Cockatrice" pass; the longer, unambiguous ones are also caught inside other words.
+const BLOCK_WORDS = new Set([
+  "fuck", "fucks", "fucking", "fucked", "fucker", "fuk", "fck", "fuq", "motherfucker",
+  "shit", "shits", "shitty", "bullshit", "crap", "piss", "pissed",
+  "cunt", "cunts", "twat", "wank", "wanker", "bollocks", "bellend", "prick",
+  "ass", "arse", "asshole", "arsehole", "bitch", "bitches", "bastard", "dick", "dicks", "cock", "cocks",
+  "pussy", "tits", "titties", "boobs", "whore", "slut", "hoe", "thot",
+  "porn", "porno", "sex", "nude", "nudes", "hentai", "rule34", "onlyfans", "cum", "jizz", "dildo",
+  "rape", "raped", "rapist", "molest", "pedo", "paedo", "pedophile", "paedophile",
+  "nazi", "nazis", "hitler", "kkk", "heil",
+  "kys",
+  "nigger", "niggers", "nigga", "niggas", "nigg", "faggot", "faggots", "fag", "fags", "dyke", "tranny",
+  "retard", "retards", "retarded", "spaz", "spastic", "mong",
+  "chink", "gook", "spic", "kike", "wetback", "paki", "coon", "beaner", "raghead", "towelhead", "gypo", "pikey",
+]);
+const BLOCK_PARTS = ["fuck", "nigg", "faggot", "motherf", "rapist", "pedophil", "paedophil", "killyourself", "hitler"];
+function blockedText(text, extra = []) {
+  const leet = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "|": "i", "+": "t" };
+  let s = String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  s = s.replace(/[0134578@$!|+]/g, (c) => leet[c] || c).replace(/\*/g, "u");
+  const words = s.split(/[^a-z]+/).filter(Boolean);
+  // single letters with gaps, "f u c k", count as one word
+  const runs = []; let run = "";
+  for (const w of words) { if (w.length === 1) run += w; else { if (run.length > 1) runs.push(run); run = ""; } }
+  if (run.length > 1) runs.push(run);
+  const squash = (w) => w.replace(/(.)\1+/g, "$1");   // "fuuuck" -> "fuck"
+  const mine = extra.map((w) => String(w).toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+  // also the words as typed, before the number swaps ("rule34" stays "rule34")
+  const typed = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const all = [...words, ...runs, ...typed];
+  for (const w of all) {
+    if (BLOCK_WORDS.has(w) || BLOCK_WORDS.has(squash(w)) || mine.includes(w)) return true;
+    if (BLOCK_PARTS.some((p) => w.includes(p) || squash(w).includes(p))) return true;
+  }
+  const spaced = " " + words.join(" ") + " ";
+  if (spaced.includes(" kill your self ") || spaced.includes(" kill yourself ")) return true;
+  return mine.some((p) => p.includes(" ") && spaced.includes(" " + p + " "));
+}
+// WORDFILTER-END
 // ---------- storage ----------
 let tablesReady = false;
 async function init(env) {
@@ -79,24 +120,28 @@ async function init(env) {
   try { await env.DB.prepare("ALTER TABLE votes ADD COLUMN name TEXT").run(); } catch { /* already there */ }
   // whether viewers may type in games that aren't on the list (added later too)
   try { await env.DB.prepare("ALTER TABLE state ADD COLUMN allow_custom INTEGER NOT NULL DEFAULT 0").run(); } catch { /* already there */ }
+  // the streamer's own extra blocked words, a JSON list (added later too)
+  try { await env.DB.prepare("ALTER TABLE state ADD COLUMN blocked TEXT NOT NULL DEFAULT '[]'").run(); } catch { /* already there */ }
   tablesReady = true;
 }
 async function getState(env, channel) {
-  const row = await env.DB.prepare("SELECT games, open, ends_at, round, max_votes, allow_custom FROM state WHERE channel = ?").bind(channel).first();
+  const row = await env.DB.prepare("SELECT games, open, ends_at, round, max_votes, allow_custom, blocked FROM state WHERE channel = ?").bind(channel).first();
   return row
-    ? { games: JSON.parse(row.games), open: !!row.open, endsAt: row.ends_at, round: row.round, maxVotes: row.max_votes, allowCustom: !!row.allow_custom }
-    : { games: [], open: false, endsAt: 0, round: 1, maxVotes: 1, allowCustom: false };
+    ? { games: JSON.parse(row.games), open: !!row.open, endsAt: row.ends_at, round: row.round, maxVotes: row.max_votes, allowCustom: !!row.allow_custom, blocked: JSON.parse(row.blocked || "[]") }
+    : { games: [], open: false, endsAt: 0, round: 1, maxVotes: 1, allowCustom: false, blocked: [] };
 }
 const normGame = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "");
-// A typed-in game: tidied, and spelled like a listed game or an earlier suggestion when it is the same one
+// A typed-in game: tidied, and spelled like a listed game or an earlier suggestion when it is the
+// same one. isNew: nobody has voted for it yet this round (a fresh suggestion).
 async function resolveGame(env, channel, st, typed) {
   const text = String(typed || "").replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
   const key = normGame(text);
   if (key.length < 2) return null;
   const listed = st.games.find((g) => normGame(g.name) === key);
-  if (listed) return listed.name;
+  if (listed) return { name: listed.name, isNew: false };
   const { results } = await env.DB.prepare("SELECT DISTINCT game FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
-  return results.map((r) => r.game).find((g) => normGame(g) === key) || text;
+  const earlier = results.map((r) => r.game).find((g) => normGame(g) === key);
+  return earlier ? { name: earlier, isNew: false } : { name: text, isNew: true };
 }
 async function myVotes(env, channel, round, user) {
   const { results } = await env.DB.prepare("SELECT game FROM votes WHERE channel = ? AND round = ? AND user = ? ORDER BY at").bind(channel, round, user).all();
@@ -137,7 +182,7 @@ async function viewer(request, env, path) {
   const st = await getState(env, channel);
 
   if (path === "/viewer/state" && request.method === "GET") {
-    return json({ state: st, myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
+    return json({ state: { ...st, blocked: undefined }, myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
   }
   // Tapping a game votes for it; tapping one already voted for takes the vote back.
   // A viewer holds at most maxVotes votes, each on a different game.
@@ -150,8 +195,14 @@ async function viewer(request, env, path) {
     if (!st.games.some((g) => g.name === game)) {
       // not on the list: a suggestion (when the streamer allows them) or a vote for someone else's suggestion
       if (!st.allowCustom) return fail("That game isn't on the list.", 400);
-      game = await resolveGame(env, channel, st, game);
-      if (!game) return fail("Type the game's name.", 400);
+      const found = await resolveGame(env, channel, st, game);
+      if (!found) return fail("Type the game's name.", 400);
+      if (found.isNew) {
+        // a fresh suggestion: checked against the word filter, and never anonymous
+        if (blockedText(found.name, st.blocked)) return fail("That suggestion isn't allowed.", 400);
+        if (!name) return fail("Suggestions show your name. Untick Vote anonymously to suggest a game.", 403);
+      }
+      game = found.name;
     }
     const mine = await myVotes(env, channel, st.round, user);
     if (mine.includes(game)) {
@@ -197,10 +248,11 @@ async function admin(request, env, path, url) {
     if (typeof body.endsAt === "number") st.endsAt = body.endsAt;
     if (Number.isInteger(body.maxVotes)) st.maxVotes = Math.max(1, Math.min(5, body.maxVotes));
     if (typeof body.allowCustom === "boolean") st.allowCustom = body.allowCustom;
+    if (Array.isArray(body.blockedWords)) st.blocked = body.blockedWords.map((w) => String(w).slice(0, 40)).filter(Boolean).slice(0, 200);
     if (body.newRound) st.round += 1;
     await env.DB.prepare(
-      "INSERT INTO state (channel, games, open, ends_at, round, max_votes, allow_custom) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(channel) DO UPDATE SET games = excluded.games, open = excluded.open, ends_at = excluded.ends_at, round = excluded.round, max_votes = excluded.max_votes, allow_custom = excluded.allow_custom"
-    ).bind(channel, JSON.stringify(st.games), st.open ? 1 : 0, st.endsAt, st.round, st.maxVotes, st.allowCustom ? 1 : 0).run();
+      "INSERT INTO state (channel, games, open, ends_at, round, max_votes, allow_custom, blocked) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(channel) DO UPDATE SET games = excluded.games, open = excluded.open, ends_at = excluded.ends_at, round = excluded.round, max_votes = excluded.max_votes, allow_custom = excluded.allow_custom, blocked = excluded.blocked"
+    ).bind(channel, JSON.stringify(st.games), st.open ? 1 : 0, st.endsAt, st.round, st.maxVotes, st.allowCustom ? 1 : 0, JSON.stringify(st.blocked)).run();
     await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round < ?").bind(channel, st.round).run();
     await broadcast(env, channel, st);
     return json({ state: st });
@@ -233,12 +285,12 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 5 });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 6 });
       // settings check, safe to open in a browser: says what is wrong, never shows a value
       if (url.pathname === "/check") {
         const s = String(env.EXT_SECRET || "").trim();
         return json({
-          version: 5,
+          version: 6,
           database: !!env.DB,
           clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
           secret: secretProblem(env) || `looks right (${s.length} characters)`,
