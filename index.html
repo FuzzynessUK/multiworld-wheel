@@ -215,6 +215,10 @@ details[open] { display: grid; gap: 8px; }
 .vote .voters:empty { display: none; }
 .blockedlabel { display: flex; align-items: center; gap: 8px; flex: 1; }
 .blockedlabel input { flex: 1; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; background: var(--field); border: 1px solid var(--line); border-radius: 999px; padding: 2px 3px 2px 10px; font-size: 12px; }
+.chip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 5px; border-radius: 999px; }
+.chip button:hover { color: var(--warn); }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
 .winner small { opacity: 0.75; font-size: 12px; }
@@ -343,9 +347,14 @@ details[open] { display: grid; gap: 8px; }
     <div class="chatrow">
       <label class="note"><input type="checkbox" id="libonly"> Only accept games in my library</label>
     </div>
-    <div class="chatrow" id="blockedrow">
-      <label class="note blockedlabel">Extra blocked words <input type="text" id="blockedwords" placeholder="Comma separated, on top of the built-in filter" autocomplete="off"></label>
-    </div>
+    <form class="chatrow" id="blockedrow">
+      <label class="note blockedlabel">Block a word <input type="text" id="blockedwords" placeholder="Added to the built-in filter" autocomplete="off" maxlength="40"></label>
+      <button class="btn small twitch" type="submit">Add</button>
+    </form>
+    <details class="extbox" id="blockedbox">
+      <summary><span class="stitle">Blocked words</span><span class="sright"><span class="note" id="blockedcount">None added</span></span></summary>
+      <div class="chips" id="blockedlist"></div>
+    </details>
     <div class="winner" id="winner" hidden><small id="winnerhow"></small><strong id="winnername"></strong></div>
     <div class="feed" id="feed" aria-live="polite"></div>
     <ul class="votes scroll" id="votes"></ul>
@@ -1259,9 +1268,33 @@ document.querySelectorAll(".extbox summary button").forEach(b => b.addEventListe
 // unticked also lets extension viewers type in their own games
 $("libonly").onchange = () => { vote.libOnly = $("libonly").checked; saveVotes(); extPush(); };
 // The streamer's own blocked words, on top of the built-in list; sent to the extension's server too
-const blockedWords = () => ($("blockedwords").value || "").split(",").map(w => w.trim()).filter(Boolean);
-$("blockedwords").value = lsGet("mw-blocked", "");
-$("blockedwords").onchange = () => { lsSet("mw-blocked", $("blockedwords").value); extPush(); };
+// a saved list: Add puts words on it, the x on each word takes it off (older saves were one string)
+let blocked = (() => {
+  const v = lsGet("mw-blocked", []);
+  return Array.isArray(v) ? v : String(v).split(",").map(w => w.trim()).filter(Boolean);
+})();
+const blockedWords = () => blocked;
+function saveBlocked() { lsSet("mw-blocked", blocked); renderBlocked(); extPush(); }
+function renderBlocked() {
+  $("blockedcount").textContent = blocked.length ? `${blocked.length} word${blocked.length === 1 ? "" : "s"}` : "None added";
+  const box = $("blockedlist"); box.textContent = "";
+  if (!blocked.length) { const p = document.createElement("span"); p.className = "note"; p.textContent = "Words you add appear here. The built-in filter always applies."; box.appendChild(p); }
+  for (const w of [...blocked].sort((a, b) => a.localeCompare(b))) {
+    const chip = document.createElement("span"); chip.className = "chip"; chip.append(w);
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "×";
+    x.title = `Unblock ${w}`; x.setAttribute("aria-label", `Unblock ${w}`);
+    x.onclick = () => { blocked = blocked.filter(b => b !== w); saveBlocked(); };
+    chip.appendChild(x); box.appendChild(chip);
+  }
+}
+$("blockedrow").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const have = new Set(blocked.map(w => w.toLowerCase()));
+  const add = $("blockedwords").value.split(",").map(w => w.trim().slice(0, 40)).filter(w => w && !have.has(w.toLowerCase()));
+  $("blockedwords").value = "";
+  if (add.length) { blocked = [...blocked, ...add]; saveBlocked(); }
+});
+renderBlocked();
 let clearArmed = null;
 $("clearvotes").onclick = () => {
   const b = $("clearvotes");
