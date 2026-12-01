@@ -7,7 +7,15 @@ const CATS = [
   { id: "l", name: "Long", color: "--long" },
   { id: "f", name: "Fun", color: "--fun" },
   { id: "m", name: "Meme", color: "--meme" },
+  { id: "o", name: "Other", color: "--muted" },  // games viewers typed in
 ];
+// The streamer's list plus any games viewers suggested this round (only when suggestions are on)
+function allGames() {
+  if (!state) return [];
+  const listed = new Set(state.games.map(g => g.name));
+  const extra = new Set([...Object.keys(counts), ...myVotes].filter(n => !listed.has(n)));
+  return [...state.games, ...[...extra].sort((a, b) => a.localeCompare(b)).map(name => ({ name, cat: "o" }))];
+}
 const $ = (id) => document.getElementById(id);
 
 let auth = null, state = null, myVotes = [], counts = {}, panelOpen = false, busy = false;
@@ -68,7 +76,8 @@ function subtitle() {
 }
 
 function renderCats() {
-  const present = CATS.filter(c => state.games.some(g => g.cat === c.id));
+  const games = allGames();
+  const present = CATS.filter(c => games.some(g => g.cat === c.id));
   const box = $("cats"); box.textContent = "";
   box.hidden = present.length < 2;
   if (catFilter !== "all" && !present.some(c => c.id === catFilter)) catFilter = "all";
@@ -99,6 +108,8 @@ function render() {
 
   $("sub").textContent = subtitle();
   renderAnon();
+  $("suggest").hidden = !state.allowCustom || !open || !loggedIn();
+  $("suggest").querySelector("button").disabled = busy;
   $("timer").textContent = open && state.endsAt ? fmt(state.endsAt - Date.now()) : "";
   $("search").hidden = state.games.length < 8;
   // the channel ID note is only for setting up; once the list loads the broadcaster doesn't need it
@@ -107,7 +118,7 @@ function render() {
 
   const q = $("search").value.trim().toLowerCase();
   const full = myVotes.length >= maxVotes() && maxVotes() > 1;
-  const list = state.games.filter(g => (catFilter === "all" || g.cat === catFilter) && (!q || g.name.toLowerCase().includes(q)));
+  const list = allGames().filter(g => (catFilter === "all" || g.cat === catFilter) && (!q || g.name.toLowerCase().includes(q)));
   const ul = $("games"); ul.textContent = "";
   if (!list.length) {
     const li = document.createElement("li"); li.className = "empty";
@@ -195,6 +206,19 @@ async function vote(name) {
 $("pill").onclick = () => { panelOpen = true; render(); refresh(); };
 $("close").onclick = () => { panelOpen = false; render(); };
 $("search").oninput = render;
+// A typed-in game: the server tidies the name and matches it to a listed game or an earlier
+// suggestion, so "warioware" and "WarioWare" end up as one game
+$("suggest").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const typed = $("suggestname").value.trim();
+  if (!typed) return;
+  const before = myVotes.length;
+  await vote(typed);
+  if (myVotes.length !== before || myVotes.some(n => n.toLowerCase() === typed.toLowerCase())) {
+    $("suggestname").value = "";
+    catFilter = "all"; render();
+  }
+});
 
 // countdown, and closing the vote when the timer runs out
 setInterval(() => {
@@ -218,7 +242,7 @@ Twitch.ext.listen("broadcast", (_target, _type, message) => {
   try {
     const m = JSON.parse(message);
     if (m.type !== "state") return;
-    applyState({ open: m.open, endsAt: m.endsAt, round: m.round, maxVotes: m.maxVotes });
+    applyState({ open: m.open, endsAt: m.endsAt, round: m.round, maxVotes: m.maxVotes, allowCustom: !!m.allowCustom });
     render();
     // spread the refetch over a couple of seconds so every viewer doesn't hit the server at once
     setTimeout(refresh, Math.random() * 2500);

@@ -915,7 +915,13 @@ function renderVotes() {
     plus.title = "Add a vote"; plus.setAttribute("aria-label", `Add a vote for ${t.name}`);
     del.title = "Remove this game's votes"; del.setAttribute("aria-label", `Remove votes for ${t.name}`);
     plus.onclick = () => { vote.ballots["host:" + Math.random().toString(36).slice(2, 9)] = { key: t.key, name: t.name, user: "you" }; saveVotes(); renderVotes(); };
-    del.onclick = () => { for (const [u, b] of Object.entries(vote.ballots)) if (b.key === t.key) delete vote.ballots[u]; saveVotes(); renderVotes(); };
+    del.onclick = () => {
+      const fromExt = Object.entries(vote.ballots).some(([u, b]) => b.key === t.key && u.startsWith("ext:"));
+      for (const [u, b] of Object.entries(vote.ballots)) if (b.key === t.key) delete vote.ballots[u];
+      saveVotes(); renderVotes();
+      // take it off the extension too, or the next pull brings it back (and viewers stop seeing a suggestion)
+      if (fromExt && extReady()) extCall("/admin/remove", { method: "POST", body: JSON.stringify({ game: t.name }) }).catch(e => extConn(e.message, "err"));
+    };
     ul.appendChild(li);
   });
   $("votespin").disabled = spinning || !list.length;
@@ -1025,7 +1031,7 @@ async function extPush(extra = {}) {
     $("feed").textContent = "The Twitch extension has no games to show. Add games to the library on this page, give them a category and switch them on.";
   }
   try {
-    const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, ...extra }) });
+    const b = await extCall("/admin/state", { method: "POST", body: JSON.stringify({ games: extGameList(), maxVotes: ext.maxVotes, allowCustom: !vote.libOnly, ...extra }) });
     if (b.state.games.length) extConn(`${b.state.games.length} games · ${b.state.open ? "voting open" : "voting closed"}`, "on");
   } catch (e) { extConn(e.message, "err"); }
 }
@@ -1190,7 +1196,8 @@ $("ytconnect").onclick = async () => {
 $("ytsource").value = yt.source; $("ytkey").value = yt.key;
 // Connect buttons sit on each section's title line: clicking one shouldn't also fold the section
 document.querySelectorAll(".extbox summary button").forEach(b => b.addEventListener("click", e => e.preventDefault()));
-$("libonly").onchange =() => { vote.libOnly = $("libonly").checked; saveVotes(); };
+// unticked also lets extension viewers type in their own games
+$("libonly").onchange = () => { vote.libOnly = $("libonly").checked; saveVotes(); extPush(); };
 let clearArmed = null;
 $("clearvotes").onclick = () => {
   const b = $("clearvotes");

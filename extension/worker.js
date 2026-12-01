@@ -77,13 +77,26 @@ async function init(env) {
   ]);
   // the voter's Twitch name, when they shared it (added after the first release)
   try { await env.DB.prepare("ALTER TABLE votes ADD COLUMN name TEXT").run(); } catch { /* already there */ }
+  // whether viewers may type in games that aren't on the list (added later too)
+  try { await env.DB.prepare("ALTER TABLE state ADD COLUMN allow_custom INTEGER NOT NULL DEFAULT 0").run(); } catch { /* already there */ }
   tablesReady = true;
 }
 async function getState(env, channel) {
-  const row = await env.DB.prepare("SELECT games, open, ends_at, round, max_votes FROM state WHERE channel = ?").bind(channel).first();
+  const row = await env.DB.prepare("SELECT games, open, ends_at, round, max_votes, allow_custom FROM state WHERE channel = ?").bind(channel).first();
   return row
-    ? { games: JSON.parse(row.games), open: !!row.open, endsAt: row.ends_at, round: row.round, maxVotes: row.max_votes }
-    : { games: [], open: false, endsAt: 0, round: 1, maxVotes: 1 };
+    ? { games: JSON.parse(row.games), open: !!row.open, endsAt: row.ends_at, round: row.round, maxVotes: row.max_votes, allowCustom: !!row.allow_custom }
+    : { games: [], open: false, endsAt: 0, round: 1, maxVotes: 1, allowCustom: false };
+}
+const normGame = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "");
+// A typed-in game: tidied, and spelled like a listed game or an earlier suggestion when it is the same one
+async function resolveGame(env, channel, st, typed) {
+  const text = String(typed || "").replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const key = normGame(text);
+  if (key.length < 2) return null;
+  const listed = st.games.find((g) => normGame(g.name) === key);
+  if (listed) return listed.name;
+  const { results } = await env.DB.prepare("SELECT DISTINCT game FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
+  return results.map((r) => r.game).find((g) => normGame(g) === key) || text;
 }
 async function myVotes(env, channel, round, user) {
   const { results } = await env.DB.prepare("SELECT game FROM votes WHERE channel = ? AND round = ? AND user = ? ORDER BY at").bind(channel, round, user).all();
@@ -106,7 +119,7 @@ async function broadcast(env, channel, st) {
     await fetch("https://api.twitch.tv/helix/extensions/pubsub", {
       method: "POST",
       headers: { Authorization: "Bearer " + jwt, "Client-Id": env.EXT_CLIENT_ID, "Content-Type": "application/json" },
-      body: JSON.stringify({ target: ["broadcast"], broadcaster_id: channel, is_global_broadcast: false, message: JSON.stringify({ type: "state", open: st.open, endsAt: st.endsAt, round: st.round, maxVotes: st.maxVotes, count: st.games.length }) }),
+      body: JSON.stringify({ target: ["broadcast"], broadcaster_id: channel, is_global_broadcast: false, message: JSON.stringify({ type: "state", open: st.open, endsAt: st.endsAt, round: st.round, maxVotes: st.maxVotes, allowCustom: st.allowCustom, count: st.games.length }) }),
     });
   } catch { /* overlays still pick it up on their next refresh */ }
 }
@@ -132,8 +145,14 @@ async function viewer(request, env, path) {
     if (!String(claims.opaque_user_id || "").startsWith("U")) return fail("Log in to Twitch to vote.", 403);
     if (!isOpen(st)) return fail("Voting is closed.", 409);
     const body = await request.json().catch(() => ({}));
-    const game = body.game, name = nameOf(body);
-    if (!st.games.some((g) => g.name === game)) return fail("That game isn't on the list.", 400);
+    const name = nameOf(body);
+    let game = body.game;
+    if (!st.games.some((g) => g.name === game)) {
+      // not on the list: a suggestion (when the streamer allows them) or a vote for someone else's suggestion
+      if (!st.allowCustom) return fail("That game isn't on the list.", 400);
+      game = await resolveGame(env, channel, st, game);
+      if (!game) return fail("Type the game's name.", 400);
+    }
     const mine = await myVotes(env, channel, st.round, user);
     if (mine.includes(game)) {
       await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ? AND game = ?").bind(channel, st.round, user, game).run();
@@ -177,10 +196,11 @@ async function admin(request, env, path, url) {
     if (typeof body.open === "boolean") st.open = body.open;
     if (typeof body.endsAt === "number") st.endsAt = body.endsAt;
     if (Number.isInteger(body.maxVotes)) st.maxVotes = Math.max(1, Math.min(5, body.maxVotes));
+    if (typeof body.allowCustom === "boolean") st.allowCustom = body.allowCustom;
     if (body.newRound) st.round += 1;
     await env.DB.prepare(
-      "INSERT INTO state (channel, games, open, ends_at, round, max_votes) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(channel) DO UPDATE SET games = excluded.games, open = excluded.open, ends_at = excluded.ends_at, round = excluded.round, max_votes = excluded.max_votes"
-    ).bind(channel, JSON.stringify(st.games), st.open ? 1 : 0, st.endsAt, st.round, st.maxVotes).run();
+      "INSERT INTO state (channel, games, open, ends_at, round, max_votes, allow_custom) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(channel) DO UPDATE SET games = excluded.games, open = excluded.open, ends_at = excluded.ends_at, round = excluded.round, max_votes = excluded.max_votes, allow_custom = excluded.allow_custom"
+    ).bind(channel, JSON.stringify(st.games), st.open ? 1 : 0, st.endsAt, st.round, st.maxVotes, st.allowCustom ? 1 : 0).run();
     await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round < ?").bind(channel, st.round).run();
     await broadcast(env, channel, st);
     return json({ state: st });
@@ -188,6 +208,17 @@ async function admin(request, env, path, url) {
   if (path === "/admin/ballots" && request.method === "GET") {
     const { results } = await env.DB.prepare("SELECT user, game, name FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
     return json({ round: st.round, open: isOpen(st), ballots: results });
+  }
+  // The streamer removes a game's votes this round (the × on the wheel page), e.g. a joke suggestion
+  if (path === "/admin/remove" && request.method === "POST") {
+    const { game } = await request.json().catch(() => ({}));
+    const key = normGame(game || "");
+    const { results } = await env.DB.prepare("SELECT DISTINCT game FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
+    for (const r of results) {
+      if (normGame(r.game) === key) await env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND game = ?").bind(channel, st.round, r.game).run();
+    }
+    await broadcast(env, channel, st);  // overlays refetch, so the suggestion disappears for viewers too
+    return json({ ok: true });
   }
   return fail("Not found", 404);
 }
@@ -202,12 +233,12 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 4 });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 5 });
       // settings check, safe to open in a browser: says what is wrong, never shows a value
       if (url.pathname === "/check") {
         const s = String(env.EXT_SECRET || "").trim();
         return json({
-          version: 4,
+          version: 5,
           database: !!env.DB,
           clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
           secret: secretProblem(env) || `looks right (${s.length} characters)`,
