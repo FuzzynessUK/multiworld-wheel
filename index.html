@@ -921,18 +921,34 @@ function castVote(userKey, userName, text) {
 function ballotSrc(k, b) { return b.src || (k.startsWith("yt:") ? "yt" : k.startsWith("tw:") || k.startsWith("ext:") ? "tw" : "you"); }
 // The ballots that count: a name that voted for the same game from more than one place
 // (Twitch chat, the extension, YouTube chat) counts once. Anonymous ballots always count.
-function countedBallots() {
-  const out = [], seen = new Set();
+// One person: a name (the same across Twitch chat, YouTube chat and the extension), or an
+// anonymous extension viewer, or a chat account. Votes you add yourself are never capped.
+function personOf(k, b) {
+  if (b.user && !b.anon) return "name:" + b.user.toLowerCase();
+  return k.startsWith("ext:") ? k.split(":").slice(0, 2).join(":") : k.split("#")[0];
+}
+// The votes that count: each person at most "Votes each" different games, their newest ones,
+// wherever they voted from (3 in the extension + 1 in chat with Votes each 3 = their newest 3).
+function countedEntries() {
+  const max = Math.max(1, Number(ext.maxVotes) || 1);
+  const people = new Map(), out = [];
   for (const [k, b] of Object.entries(vote.ballots)) {
-    if (b.user && !b.anon && !k.startsWith("host:")) {
-      const id = b.user.toLowerCase() + "\n" + b.key;
-      if (seen.has(id)) continue;
-      seen.add(id);
+    if (k.startsWith("host:")) { out.push([k, b]); continue; }
+    const p = personOf(k, b);
+    if (!people.has(p)) people.set(p, []);
+    people.get(p).push([k, b]);
+  }
+  for (const list of people.values()) {
+    list.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));   // newest first
+    const games = new Set();
+    for (const e of list) {
+      if (games.has(e[1].key) || games.size >= max) continue;
+      games.add(e[1].key); out.push(e);
     }
-    out.push(b);
   }
   return out;
 }
+function countedBallots() { return countedEntries().map(e => e[1]); }
 const SRC_ICON = {
   tw: '<svg class="src" viewBox="0 0 16 16" aria-label="Twitch" role="img"><path fill="#9146ff" d="M3 1 1.5 4v9.5h3.5V15h2l1.5-1.5h3L15 10V1H3zm10.5 8.3-2 2h-3.2L6.6 13v-1.7H4V2.5h9.5v6.8z"/><path fill="#9146ff" d="M10.4 4.6h1.4v3.8h-1.4zm-3.4 0h1.4v3.8H7z"/></svg>',
   yt: '<svg class="src" viewBox="0 0 16 16" aria-label="YouTube" role="img"><rect x=".5" y="3" width="15" height="10" rx="3" fill="#ff0033"/><path d="M6.5 5.7v4.6L10.6 8z" fill="#fff"/></svg>',
@@ -982,7 +998,7 @@ function renderVotes() {
     li.innerHTML = `<span class="vname"></span><span class="vcount"></span><span class="vtools"><button type="button">+</button><button type="button">×</button></span><div class="track"><div class="fill"></div></div><div class="voters"></div>`;
     // who voted, each with where they voted from; one name on both sites shows once, both icons
     const people = new Map(), anon = { tw: 0, yt: 0 };
-    for (const [k, b] of Object.entries(vote.ballots)) {
+    for (const [k, b] of countedEntries()) {
       if (b.key !== t.key) continue;
       const src = ballotSrc(k, b);
       if (b.anon || !b.user) { anon[src === "yt" ? "yt" : "tw"]++; continue; }
@@ -1147,7 +1163,7 @@ async function extPull() {
       const match = libraryMatch(v.game);
       const key = match ? "lib:" + match.id : "txt:" + norm(v.game);
       // v.name is the viewer's Twitch name when they chose to share it with the extension
-      vote.ballots[`ext:${v.user}:${key}`] = { key, name: match ? match.name : v.game, user: v.name || "", anon: !v.name };
+      vote.ballots[`ext:${v.user}:${key}`] = { key, name: match ? match.name : v.game, user: v.name || "", anon: !v.name, at: v.at || 0 };
     }
     saveVotes();
     if (b.ballots.length !== before) $("feed").textContent = `${b.ballots.length} vote${b.ballots.length === 1 ? "" : "s"} from the extension`;

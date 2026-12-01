@@ -120,6 +120,8 @@ async function init(env) {
   ]);
   // the voter's Twitch name, when they shared it (added after the first release)
   try { await env.DB.prepare("ALTER TABLE votes ADD COLUMN name TEXT").run(); } catch { /* already there */ }
+  // 1 on the vote that suggested a game: it keeps its name even if the viewer goes anonymous later
+  try { await env.DB.prepare("ALTER TABLE votes ADD COLUMN suggested INTEGER NOT NULL DEFAULT 0").run(); } catch { /* already there */ }
   // whether viewers may type in games that aren't on the list (added later too)
   try { await env.DB.prepare("ALTER TABLE state ADD COLUMN allow_custom INTEGER NOT NULL DEFAULT 0").run(); } catch { /* already there */ }
   // the streamer's own extra blocked words, a JSON list (added later too)
@@ -193,7 +195,7 @@ async function viewer(request, env, path) {
     if (!isOpen(st)) return fail("Voting is closed.", 409);
     const body = await request.json().catch(() => ({}));
     const name = nameOf(body);
-    let game = body.game;
+    let game = body.game, suggested = 0;
     if (!st.games.some((g) => g.name === game)) {
       // not on the list: a suggestion (when the streamer allows them) or a vote for someone else's suggestion
       if (!st.allowCustom) return fail("That game isn't on the list.", 400);
@@ -205,6 +207,7 @@ async function viewer(request, env, path) {
         if (!name) return fail("Suggestions show your name. Untick Vote anonymously to suggest a game.", 403);
       }
       game = found.name;
+      if (found.isNew) suggested = 1;
     }
     const mine = await myVotes(env, channel, st.round, user);
     if (mine.includes(game)) {
@@ -214,7 +217,7 @@ async function viewer(request, env, path) {
       const drop = mine.slice(0, Math.max(0, mine.length - st.maxVotes + 1));
       await env.DB.batch([
         ...drop.map((g) => env.DB.prepare("DELETE FROM votes WHERE channel = ? AND round = ? AND user = ? AND game = ?").bind(channel, st.round, user, g)),
-        env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name) VALUES (?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name),
+        env.DB.prepare("INSERT INTO votes (channel, round, user, game, at, name, suggested) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(channel, st.round, user, game, Date.now(), name, suggested),
       ]);
     }
     return json({ myVotes: await myVotes(env, channel, st.round, user), tally: await tally(env, channel, st.round) });
@@ -224,7 +227,9 @@ async function viewer(request, env, path) {
     // ...or ticked "Vote anonymously" again: take the name off
     const body = await request.json().catch(() => ({}));
     const name = body.anonymous ? null : nameOf(body);
-    if (name || body.anonymous) await env.DB.prepare("UPDATE votes SET name = ? WHERE channel = ? AND round = ? AND user = ?").bind(name, channel, st.round, user).run();
+    if (name) await env.DB.prepare("UPDATE votes SET name = ? WHERE channel = ? AND round = ? AND user = ?").bind(name, channel, st.round, user).run();
+    // going anonymous takes the name off votes, but never off a game they suggested
+    else if (body.anonymous) await env.DB.prepare("UPDATE votes SET name = NULL WHERE channel = ? AND round = ? AND user = ? AND suggested = 0").bind(channel, st.round, user).run();
     return json({ ok: true, named: !!name });
   }
   return fail("Not found", 404);
@@ -257,7 +262,7 @@ async function admin(request, env, path, url) {
     return json({ state: st });
   }
   if (path === "/admin/ballots" && request.method === "GET") {
-    const { results } = await env.DB.prepare("SELECT user, game, name FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
+    const { results } = await env.DB.prepare("SELECT user, game, name, at FROM votes WHERE channel = ? AND round = ?").bind(channel, st.round).all();
     return json({ round: st.round, open: isOpen(st), ballots: results });
   }
   // The streamer removes a game's votes this round (the x on the wheel page), e.g. a joke suggestion
@@ -284,12 +289,12 @@ export default {
       await init(env);
       if (url.pathname.startsWith("/viewer/")) return await viewer(request, env, url.pathname);
       if (url.pathname.startsWith("/admin/")) return await admin(request, env, url.pathname, url);
-      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 7 });
+      if (url.pathname === "/") return json({ ok: true, service: "Multiworld Wheel votes", version: 8 });
       // settings check, safe to open in a browser: says what is wrong, never shows a value
       if (url.pathname === "/check") {
         const s = String(env.EXT_SECRET || "").trim();
         return json({
-          version: 7,
+          version: 8,
           database: !!env.DB,
           clientId: env.EXT_CLIENT_ID ? `${String(env.EXT_CLIENT_ID).trim().length} characters` : "missing",
           secret: secretProblem(env) || `looks right (${s.length} characters)`,
