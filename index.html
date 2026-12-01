@@ -219,6 +219,10 @@ details[open] { display: grid; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 2px; background: var(--field); border: 1px solid var(--line); border-radius: 999px; padding: 2px 3px 2px 10px; font-size: 12px; }
 .chip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 5px; border-radius: 999px; }
 .chip button:hover { color: var(--warn); }
+.platforms { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+.plat { display: inline-flex; align-items: center; gap: 5px; }
+.plat .src { width: 15px; height: 15px; }
+.plat b { color: var(--ink); font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 .feed { font-size: 12px; color: var(--muted); min-height: 1.3em; overflow-wrap: anywhere; }
 .winner { border-radius: 12px; padding: 10px 12px; background: var(--ink); color: var(--panel); display: grid; gap: 2px; }
 .winner small { opacity: 0.75; font-size: 12px; }
@@ -356,7 +360,8 @@ details[open] { display: grid; gap: 8px; }
       <div class="chips" id="blockedlist"></div>
     </details>
     <div class="winner" id="winner" hidden><small id="winnerhow"></small><strong id="winnername"></strong></div>
-    <div class="feed" id="feed" aria-live="polite"></div>
+    <div class="platforms" id="platforms" aria-live="polite"></div>
+    <div class="feed" id="feed" hidden></div>
     <ul class="votes scroll" id="votes"></ul>
     <div class="bar">
       <form class="addrow" id="manualvote" style="flex:1">
@@ -847,6 +852,8 @@ const BLOCK_WORDS = new Set([
   "ass", "arse", "asshole", "arsehole", "bitch", "bitches", "bastard", "dick", "dicks", "cock", "cocks",
   "pussy", "tits", "titties", "boobs", "whore", "slut", "hoe", "thot",
   "porn", "porno", "sex", "nude", "nudes", "hentai", "rule34", "onlyfans", "cum", "jizz", "dildo",
+  "anal", "anus", "penis", "vagina", "semen", "orgasm", "boner", "erection", "horny", "milf", "bdsm", "fetish", "incest",
+  "blowjob", "handjob", "clit", "dildos", "vibrator", "nsfw", "xxx", "boob", "titty", "butthole", "buttplug", "scat",
   "rape", "raped", "rapist", "molest", "pedo", "paedo", "pedophile", "paedophile",
   "nazi", "nazis", "hitler", "kkk", "heil",
   "kys",
@@ -932,7 +939,27 @@ function tally() {
   }
   return [...m.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
+// How many people have voted from each platform. A person counts once however many votes
+// they used; a named voter is one person across Twitch chat and the extension.
+function renderPlatforms() {
+  const people = { yt: new Set(), tw: new Set() };
+  for (const [k, b] of Object.entries(vote.ballots)) {
+    const src = ballotSrc(k, b);
+    if (src !== "yt" && src !== "tw") continue;
+    const id = b.user && !b.anon ? "name:" + b.user.toLowerCase() : k.split(":").slice(0, 2).join(":");
+    people[src].add(id);
+  }
+  const box = $("platforms"); box.textContent = "";
+  for (const [src, label] of [["yt", "YouTube"], ["tw", "Twitch"]]) {
+    const s = document.createElement("span"); s.className = "plat";
+    s.insertAdjacentHTML("beforeend", SRC_ICON[src]);
+    s.append(label + " ");
+    const n = document.createElement("b"); n.textContent = people[src].size; s.appendChild(n);
+    box.appendChild(s);
+  }
+}
 function renderVotes() {
+  renderPlatforms();
   const list = tally(), ul = $("votes"), top = list[0]?.count || 0;
   ul.textContent = "";
   if (!list.length) {

@@ -77,6 +77,8 @@ const BLOCK_WORDS = new Set([
   "ass", "arse", "asshole", "arsehole", "bitch", "bitches", "bastard", "dick", "dicks", "cock", "cocks",
   "pussy", "tits", "titties", "boobs", "whore", "slut", "hoe", "thot",
   "porn", "porno", "sex", "nude", "nudes", "hentai", "rule34", "onlyfans", "cum", "jizz", "dildo",
+  "anal", "anus", "penis", "vagina", "semen", "orgasm", "boner", "erection", "horny", "milf", "bdsm", "fetish", "incest",
+  "blowjob", "handjob", "clit", "dildos", "vibrator", "nsfw", "xxx", "boob", "titty", "butthole", "buttplug", "scat",
   "rape", "raped", "rapist", "molest", "pedo", "paedo", "pedophile", "paedophile",
   "nazi", "nazis", "hitler", "kkk", "heil",
   "kys",
