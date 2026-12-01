@@ -169,9 +169,10 @@ async function loadName() {
 // "Vote anonymously" tick box. Ticked (the default): votes go without a name. Unticked: the
 // first time, Twitch asks the viewer to share their identity; then the name goes with every
 // vote, including ones already made. Ticking it again takes the name off them.
-// Named by default: anonymous only for a viewer who ticked the box themselves
+// Named by default: anonymous only for a viewer who ticked the box themselves. The key changed
+// from "mw-anon" when named became the default, so earlier ticks (from the old default) reset once.
 let wantAnon = false;
-try { wantAnon = localStorage.getItem("mw-anon") === "1"; } catch { /* stays named */ }
+try { wantAnon = localStorage.getItem("mw-anon-2") === "1"; } catch { /* stays named */ }
 const anonymous = () => wantAnon || !shared() || !myName;
 function syncName() {
   if (!myVotes.length) return;
@@ -184,7 +185,7 @@ function renderAnon() {
 }
 $("anon").onchange = () => {
   wantAnon = $("anon").checked;
-  try { localStorage.setItem("mw-anon", wantAnon ? "1" : "0"); } catch { /* this visit only */ }
+  try { localStorage.setItem("mw-anon-2", wantAnon ? "1" : "0"); } catch { /* this visit only */ }
   if (!wantAnon && !shared()) {
     // Twitch's own sharing box; if they say yes, onAuthorized runs again and loadName finishes the job
     try { Twitch.ext.actions.requestIdShare(); } catch { msg("Twitch didn't open the sharing box. Try again.", "err"); }
