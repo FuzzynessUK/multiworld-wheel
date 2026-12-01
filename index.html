@@ -193,8 +193,8 @@ details[open] { display: grid; gap: 8px; }
 .extbox summary .sright > * { flex: none; }
 .extbox summary .conn { flex: 0 1 auto; min-width: 0; }
 .extbox summary .conn > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.btn.small { padding: 4px 14px; font-size: 12px; }
-.btn.small.ghost { padding: 3px 13px; }
+.btn.small { padding: 4px 10px; font-size: 12px; width: 96px; text-align: center; }  /* same width for Connect and Disconnect, so the status texts line up */
+.btn.small.ghost { padding: 3px 9px; }
 .autotick { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--muted); font: 500 12px var(--font-body); cursor: pointer; }
 .autotick .box { width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 4px; display: inline-grid; place-items: center; }
 .autotick[aria-pressed=true] { color: var(--ink); }
