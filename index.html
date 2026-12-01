@@ -1303,30 +1303,30 @@ document.querySelectorAll(".extbox summary button").forEach(b => b.addEventListe
 $("libonly").onchange = () => { vote.libOnly = $("libonly").checked; saveVotes(); extPush(); };
 // The streamer's own blocked words, on top of the built-in list; sent to the extension's server too
 // a saved list: Add puts words on it, the x on each word takes it off (older saves were one string)
-let blocked = (() => {
+let myBlocked = (() => {
   const v = lsGet("mw-blocked", []);
   return Array.isArray(v) ? v : String(v).split(",").map(w => w.trim()).filter(Boolean);
 })();
-const blockedWords = () => blocked;
-function saveBlocked() { lsSet("mw-blocked", blocked); renderBlocked(); extPush(); }
+const blockedWords = () => myBlocked;
+function saveBlocked() { lsSet("mw-blocked", myBlocked); renderBlocked(); extPush(); }
 function renderBlocked() {
-  $("blockedcount").textContent = blocked.length ? `${blocked.length} word${blocked.length === 1 ? "" : "s"}` : "None added";
+  $("blockedcount").textContent = myBlocked.length ? `${myBlocked.length} word${myBlocked.length === 1 ? "" : "s"}` : "None added";
   const box = $("blockedlist"); box.textContent = "";
-  if (!blocked.length) { const p = document.createElement("span"); p.className = "note"; p.textContent = "Words you add appear here. The built-in filter always applies."; box.appendChild(p); }
-  for (const w of [...blocked].sort((a, b) => a.localeCompare(b))) {
+  if (!myBlocked.length) { const p = document.createElement("span"); p.className = "note"; p.textContent = "Words you add appear here. The built-in filter always applies."; box.appendChild(p); }
+  for (const w of [...myBlocked].sort((a, b) => a.localeCompare(b))) {
     const chip = document.createElement("span"); chip.className = "chip"; chip.append(w);
     const x = document.createElement("button"); x.type = "button"; x.textContent = "×";
     x.title = `Unblock ${w}`; x.setAttribute("aria-label", `Unblock ${w}`);
-    x.onclick = () => { blocked = blocked.filter(b => b !== w); saveBlocked(); };
+    x.onclick = () => { myBlocked = myBlocked.filter(b => b !== w); saveBlocked(); };
     chip.appendChild(x); box.appendChild(chip);
   }
 }
 $("blockedrow").addEventListener("submit", (e) => {
   e.preventDefault();
-  const have = new Set(blocked.map(w => w.toLowerCase()));
+  const have = new Set(myBlocked.map(w => w.toLowerCase()));
   const add = $("blockedwords").value.split(",").map(w => w.trim().slice(0, 40)).filter(w => w && !have.has(w.toLowerCase()));
   $("blockedwords").value = "";
-  if (add.length) { blocked = [...blocked, ...add]; saveBlocked(); }
+  if (add.length) { myBlocked = [...myBlocked, ...add]; saveBlocked(); }
 });
 renderBlocked();
 let clearArmed = null;
